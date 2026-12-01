@@ -144,8 +144,10 @@ def protocol_messages():
                 definition.type_name = f'.protocol.{kind}'
     pool = descriptor_pool.DescriptorPool()
     pool.Add(schema)
-    return {name: message_factory.GetMessageClass(pool.FindMessageTypeByName(f'protocol.{name}'))
-            for name in definitions}
+    get_message_class = getattr(message_factory, 'GetMessageClass', None)
+    if get_message_class is None:
+        get_message_class = message_factory.MessageFactory(pool).GetPrototype
+    return {name: get_message_class(pool.FindMessageTypeByName(f'protocol.{name}')) for name in definitions}
 
 
 def port_range_regex(start, stop):

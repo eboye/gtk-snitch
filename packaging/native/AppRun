@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+app_dir=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)}
+app_usr="$app_dir/usr"
+app_lib="$app_usr/lib/@TRIPLET@"
+export PYTHONHOME="$app_usr"
+export PYTHONPATH="$app_usr/lib/gtksnitch:$app_usr/lib/python3/dist-packages"
+export PYTHONNOUSERSITE=1
+export GI_TYPELIB_PATH="$app_lib/girepository-1.0:$app_usr/lib/girepository-1.0"
+export GIO_MODULE_DIR="$app_lib/gio/modules"
+export XDG_DATA_DIRS="$app_usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export SSL_CERT_FILE="${SSL_CERT_FILE:-$app_usr/share/gtksnitch/ca-certificates.crt}"
+exec "$app_usr/bin/python3" -P "$app_usr/lib/gtksnitch/appimage-launch.py" "$app_lib" "$@"

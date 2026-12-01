@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+app_home=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+export PYTHONPATH="$app_home"
+exec "${GTK_SNITCH_PYTHON:-/usr/bin/python3}" -P -m gtksnitch "$@"

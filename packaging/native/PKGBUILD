@@ -1,0 +1,24 @@
+# Maintainer: GTKSnitch project
+pkgname=gtksnitch
+pkgver=${GTK_SNITCH_PACKAGE_VERSION:?Use packaging/build-packages arch}
+pkgrel=1
+pkgdesc='GTK 4 network monitor and firewall companion for Linux'
+arch=('any')
+url='https://github.com/eboye/gtk-snitch'
+license=('LicenseRef-Unspecified')
+depends=('python' 'python-gobject' 'python-cairo' 'python-numpy' 'python-cryptography'
+         'python-maxminddb' 'gtk4>=4.16' 'libadwaita>=1.7' 'librsvg' 'libsoup3'
+         'libsecret' 'iproute2' 'adwaita-icon-theme')
+optdepends=('opensnitch: application firewall'
+            'python-grpcio: OpenSnitch bridge'
+            'python-protobuf: OpenSnitch bridge'
+            'nftables: IP firewall'
+            'tcpdump: packet capture'
+            'traceroute: route hops')
+source=()
+b2sums=()
+options=('!strip' '!debug')
+
+package() {
+    cp -a -- "${GTK_SNITCH_PACKAGE_TREE:?Use packaging/build-packages arch}"/. "$pkgdir/"
+}

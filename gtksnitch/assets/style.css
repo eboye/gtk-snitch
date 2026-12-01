@@ -57,11 +57,6 @@ button.shortcut-keycaps-button.keyboard-activating .shortcut-keycap {
     0 0 5px color-mix(in srgb, currentColor 28%, transparent);
   transition-duration: 70ms;
 }
-@media (prefers-reduced-motion: reduce) {
-  .shortcut-keycap {
-    transition-property: none;
-  }
-}
 .capture-status { opacity: 0.78; font-size: 11px; font-weight: 600; }
 
 .sidebar { padding: 12px 19px 16px; }

@@ -1,0 +1,103 @@
+name: Linux packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['gtksnitch/**', 'tools/install_geoip.py', 'packaging/**', 'tests/test_package_builds.py', '.github/workflows/packages.yml']
+  pull_request:
+    paths: ['gtksnitch/**', 'tools/install_geoip.py', 'packaging/**', 'tests/test_package_builds.py', '.github/workflows/packages.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (X.Y.Z)
+        default: '0.0.0'
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+  PACKAGE_INPUT_VERSION: ${{ inputs.version || '0.0.0' }}
+
+jobs:
+  native:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Debian and Ubuntu, target: deb, image: 'debian:trixie-slim', runner: ubuntu-24.04, artifacts: 'deb'}
+          - {name: Fedora, target: rpm, image: 'fedora:44', runner: ubuntu-24.04, artifacts: 'fedora-rpm'}
+          - {name: openSUSE, target: opensuse, image: 'registry.opensuse.org/opensuse/tumbleweed:latest', runner: ubuntu-24.04, artifacts: 'opensuse-rpm'}
+          - {name: Arch, target: arch, image: 'archlinux:base-devel', runner: ubuntu-24.04, artifacts: 'pacman'}
+          - {name: AppImage x86_64, target: appimage, image: 'debian:trixie-slim', runner: ubuntu-24.04, artifacts: 'appimage-x86_64'}
+          - {name: AppImage aarch64, target: appimage, image: 'debian:trixie-slim', runner: ubuntu-24.04-arm, artifacts: 'appimage-aarch64'}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and check package in distro containers
+        env:
+          PACKAGE_TARGET: ${{ matrix.target }}
+          PACKAGE_IMAGE: ${{ matrix.image }}
+        run: |
+          package_version="${PACKAGE_TAG#v}"
+          package_version="${package_version:-$PACKAGE_INPUT_VERSION}"
+          mkdir -p dist
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" "$PACKAGE_IMAGE" \
+            /src/packaging/ci/native-build "$PACKAGE_TARGET" "$package_version" /out
+          case "$PACKAGE_TARGET" in
+            deb)
+              docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" ubuntu:26.04 \
+                /src/packaging/ci/native-build ubuntu "$package_version" /out
+              ;;
+            appimage)
+              docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" "$PACKAGE_IMAGE" \
+                /src/packaging/ci/native-build appimage-smoke "$package_version" /out
+              ;;
+          esac
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: gtksnitch-${{ matrix.artifacts }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  flatpak:
+    name: Flatpak ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Flatpak runtime and SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder ostree xvfb xauth x11-utils
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.gnome.Sdk//51 org.gnome.Platform//51
+      - name: Build, install, and check Flatpak
+        run: |
+          package_version="${PACKAGE_TAG#v}"
+          package_version="${package_version:-$PACKAGE_INPUT_VERSION}"
+          ./packaging/build-packages flatpak --version "$package_version"
+          flatpak install --user --noninteractive --bundle dist/*.flatpak
+          ./packaging/ci/smoke flatpak run --user --no-documents-portal --nosocket=wayland --socket=x11 \
+            --env=GTK_A11Y=none --env=GDK_BACKEND=x11 io.github.gtksnitch.Monitor
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: gtksnitch-flatpak-${{ matrix.arch }}
+          path: dist/*.flatpak
+          if-no-files-found: error
+          compression-level: 0

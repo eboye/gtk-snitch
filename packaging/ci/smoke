@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+
+for smoke_dependency in xvfb-run dbus-run-session xwininfo; do
+    if ! command -v "$smoke_dependency" >/dev/null; then
+        printf 'The smoke test requires %s.\n' "$smoke_dependency" >&2
+        exit 1
+    fi
+done
+export GTK_A11Y=none GDK_BACKEND=x11 GSK_RENDERER=cairo APPIMAGE_EXTRACT_AND_RUN=1
+"$@" cli --help >/dev/null
+# shellcheck disable=SC2016
+exec xvfb-run -a dbus-run-session -- sh -eu -c '
+    smoke_log=$(mktemp)
+    "$@" --demo >"$smoke_log" 2>&1 &
+    smoke_pid=$!
+    cleanup() {
+        kill "$smoke_pid" 2>/dev/null || true
+        wait "$smoke_pid" 2>/dev/null || true
+        cat "$smoke_log"
+        rm -f "$smoke_log"
+    }
+    trap cleanup EXIT
+    for smoke_attempt in $(seq 1 30); do
+        if xwininfo -root -tree | grep -q "\"GTKSnitch\""; then
+            if grep -Eq "Theme parser error|Failed to load icon .*Unrecognized image file format" "$smoke_log"; then
+                exit 1
+            fi
+            printf "GTKSnitch demo window opened.\n"
+            exit 0
+        fi
+        kill -0 "$smoke_pid"
+        sleep 1
+    done
+    printf "GTKSnitch did not open its demo window.\n" >&2
+    exit 1
+' gtksnitch-smoke "$@"

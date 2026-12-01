@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Stage GTKSnitch and build a package without installing it on the build host."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+
+
+PACKAGING = Path(__file__).resolve().parent
+PROJECT = PACKAGING.parent
+APP_ID = 'io.github.gtksnitch.Monitor'
+NAME = 'gtksnitch'
+DESCRIPTION = 'GTK 4 network monitor and firewall companion for Linux'
+VERSION = re.compile(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
+DEB_REQUIRES = (
+    'python3', 'python3-gi', 'python3-cairo', 'python3-gi-cairo',
+    'python3-numpy', 'python3-cryptography', 'python3-maxminddb',
+    'gir1.2-gtk-4.0 (>= 4.16)', 'gir1.2-adw-1 (>= 1.7)',
+    'gir1.2-rsvg-2.0', 'librsvg2-common', 'gir1.2-soup-3.0', 'gir1.2-secret-1',
+    'iproute2', 'adwaita-icon-theme',
+)
+
+
+def require(program):
+    if not shutil.which(program):
+        raise ValueError(f'{program} is required for this package target.')
+
+
+def install(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+
+
+def stage_native(root, *, dbus=True):
+    lib = root / 'usr/lib/gtksnitch'
+    shutil.copytree(PROJECT / NAME, lib / NAME,
+                    ignore=shutil.ignore_patterns('__pycache__', '*.py[co]'))
+    install(PACKAGING / 'native/run', lib / 'run')
+    install(PACKAGING / 'native/gtksnitch', root / 'usr/bin/gtksnitch')
+    share = root / 'usr/share'
+    for suffix, directory in (
+        ('.desktop', 'applications'),
+        ('.svg', 'icons/hicolor/scalable/apps'),
+        ('.metainfo.xml', 'metainfo'),
+    ):
+        filename = APP_ID + suffix
+        install(PACKAGING / filename, share / directory / filename)
+    if dbus:
+        service = share / f'dbus-1/services/{APP_ID}.service'
+        service.parent.mkdir(parents=True, exist_ok=True)
+        service.write_text((PACKAGING / service.name).read_text().replace('/app/bin/', '/usr/bin/'))
+
+
+def build_deb(version, output, work):
+    require('dpkg-deb')
+    root = work / 'root'
+    stage_native(root)
+    control = root / 'DEBIAN/control'
+    control.parent.mkdir()
+    control.write_text(
+        f'Package: {NAME}\nVersion: {version}-1\nSection: net\nPriority: optional\n'
+        'Architecture: all\nMaintainer: GTKSnitch project <624357+eboye@users.noreply.github.com>\n'
+        f'Depends: {", ".join(DEB_REQUIRES)}\n'
+        'Suggests: opensnitch, python3-grpcio, python3-protobuf, nftables, tcpdump, traceroute\n'
+        f'Homepage: https://github.com/eboye/gtk-snitch\nDescription: {DESCRIPTION}\n'
+        ' Inspect connections, see their routes, and control access with supported host firewalls.\n'
+    )
+    artifact = work / f'{NAME}_{version}-1_all.deb'
+    subprocess.run(['dpkg-deb', '--root-owner-group', '--build', root, artifact], check=True)
+    shutil.copy2(artifact, output / artifact.name)
+
+
+def build_rpm(version, output, work, *, suse=False):
+    require('rpmbuild')
+    root = work / 'root'
+    stage_native(root)
+    sources = work / 'SOURCES'
+    sources.mkdir()
+    with tarfile.open(sources / 'payload.tar', 'w') as archive:
+        archive.add(root / 'usr', arcname='usr')
+    definitions = [f'_topdir {work}', f'gtk_snitch_version {version}',
+                   f'dist {".suse" if suse else ".fedora"}', f'gtk_snitch_suse {int(suse)}']
+    command = ['rpmbuild', '-bb', str(PACKAGING / 'native/gtksnitch.spec')]
+    for definition in definitions:
+        command.extend(('--define', definition))
+    subprocess.run(command, check=True)
+    artifact, = (work / 'RPMS').rglob('*.rpm')
+    shutil.copy2(artifact, output / artifact.name)
+
+
+def build_arch(version, output, work):
+    require('makepkg')
+    if os.geteuid() == 0:
+        raise ValueError('makepkg must run as a regular user.')
+    root = work / 'root'
+    stage_native(root)
+    install(PACKAGING / 'native/PKGBUILD', work / 'PKGBUILD')
+    env = dict(os.environ, GTK_SNITCH_PACKAGE_VERSION=version, GTK_SNITCH_PACKAGE_TREE=str(root),
+               PKGDEST=str(work), BUILDDIR=str(work / 'build'))
+    subprocess.run(['makepkg', '--nodeps', '--noconfirm', '--nosign'], cwd=work, env=env, check=True)
+    artifact, = work.glob('*.pkg.tar.*')
+    shutil.copy2(artifact, output / artifact.name)
+
+
+def build_flatpak(version, output, work, state_dir):
+    require('flatpak-builder')
+    require('flatpak')
+    repo = work / 'repo'
+    subprocess.run(['flatpak-builder', '--user', '--default-branch=master', '--repo', repo,
+                    '--state-dir', state_dir, work / 'build', PACKAGING / f'{APP_ID}.json'],
+                   cwd=PACKAGING, check=True)
+    arch = subprocess.check_output(['flatpak', '--default-arch'], text=True).strip()
+    artifact = work / f'GTKSnitch-{version}-{arch}.flatpak'
+    subprocess.run(['flatpak', 'build-bundle', '--runtime-repo=https://flathub.org/repo/flathub.flatpakrepo',
+                    repo, artifact, APP_ID, 'master'], check=True)
+    shutil.copy2(artifact, output / artifact.name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('target', choices=('deb', 'rpm', 'opensuse', 'arch', 'flatpak', 'appimage'))
+    parser.add_argument('--version', required=True, help='package version in X.Y.Z format')
+    parser.add_argument('--output', type=Path, default=PROJECT / 'dist')
+    parser.add_argument('--state-dir', type=Path, default=PROJECT / '.flatpak-builder',
+                        help='Flatpak source and build cache')
+    parser.add_argument('--appimagetool', type=Path, help='path to a verified appimagetool executable')
+    parser.add_argument('--appimage-runtime', type=Path, help='path to a verified AppImage Type 2 runtime')
+    args = parser.parse_args()
+    if not VERSION.fullmatch(args.version):
+        parser.error('--version must use X.Y.Z format')
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    try:
+        state_dir = args.state_dir.resolve() if args.target == 'flatpak' else None
+        if state_dir is not None:
+            state_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='gtksnitch-build-', dir=state_dir) as directory:
+            work = Path(directory)
+            if args.target == 'deb':
+                build_deb(args.version, output, work)
+            elif args.target in ('rpm', 'opensuse'):
+                build_rpm(args.version, output, work, suse=args.target == 'opensuse')
+            elif args.target == 'arch':
+                build_arch(args.version, output, work)
+            elif args.target == 'flatpak':
+                build_flatpak(args.version, output, work, state_dir)
+            else:
+                if not args.appimagetool or not args.appimage_runtime:
+                    parser.error('appimage requires --appimagetool and --appimage-runtime')
+                from appimage import build_appimage
+                build_appimage(args.version, output, work, args.appimagetool.resolve(),
+                               args.appimage_runtime.resolve(), stage_native)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f'Build failed: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

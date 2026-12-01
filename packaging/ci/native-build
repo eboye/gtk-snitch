@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+
+package_target=${1:?Specify a package format}
+package_version=${2:?Specify a version}
+package_output=${3:?Specify an output directory}
+package_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
+package_builder="$package_root/packaging/build-packages"
+package_smoke="$package_root/packaging/ci/smoke"
+export DEBIAN_FRONTEND=noninteractive
+
+case "$package_target" in
+    deb)
+        apt-get update
+        apt-get install -y --no-install-recommends python3 dbus-daemon xvfb xauth x11-utils
+        "$package_builder" deb --version "$package_version" --output "$package_output"
+        apt-get install -y --no-install-recommends "$package_output/gtksnitch_${package_version}-1_all.deb"
+        "$package_smoke" gtksnitch
+        ;;
+    ubuntu)
+        apt-get update
+        apt-get install -y --no-install-recommends dbus-daemon xvfb xauth x11-utils \
+            "$package_output/gtksnitch_${package_version}-1_all.deb"
+        "$package_smoke" gtksnitch
+        ;;
+    rpm)
+        dnf -y install python3 rpm-build dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth xwininfo
+        "$package_builder" rpm --version "$package_version" --output "$package_output"
+        dnf -y install "$package_output/gtksnitch-$package_version-1.fedora.noarch.rpm"
+        "$package_smoke" gtksnitch
+        ;;
+    opensuse)
+        zypper -n refresh
+        zypper -n install --no-recommends python3 rpm-build dbus-1-daemon xorg-x11-server-Xvfb xvfb-run xauth xwininfo
+        "$package_builder" opensuse --version "$package_version" --output "$package_output"
+        zypper -n install --no-recommends --allow-unsigned-rpm "$package_output/gtksnitch-$package_version-1.suse.noarch.rpm"
+        "$package_smoke" gtksnitch
+        ;;
+    arch)
+        pacman -Syu --noconfirm --needed python dbus xorg-server-xvfb xorg-xauth xorg-xwininfo
+        package_tmp=$(mktemp -d)
+        trap 'rm -rf "$package_tmp"' EXIT
+        chown nobody "$package_tmp"
+        runuser -u nobody -- "$package_builder" arch --version "$package_version" --output "$package_tmp"
+        cp -- "$package_tmp"/gtksnitch-"$package_version"-1-any.pkg.tar.zst "$package_output/"
+        pacman -U --noconfirm "$package_output/gtksnitch-$package_version-1-any.pkg.tar.zst"
+        "$package_smoke" gtksnitch
+        ;;
+    appimage)
+        apt-get update
+        apt-get install -y --no-install-recommends python3 ca-certificates curl patchelf \
+            file libgdk-pixbuf2.0-bin glib-networking libglib2.0-bin squashfs-tools desktop-file-utils \
+            python3-grpcio python3-protobuf gir1.2-xdpgtk4-1.0 gir1.2-ostree-1.0
+        package_tmp=$(mktemp -d)
+        trap 'rm -rf "$package_tmp"' EXIT
+        "$package_builder" deb --version "$package_version" --output "$package_tmp"
+        apt-get install -y --no-install-recommends "$package_tmp/gtksnitch_${package_version}-1_all.deb"
+        "$package_root/packaging/ci/appimage-tools" "$package_tmp/tools"
+        "$package_builder" appimage --version "$package_version" --output "$package_output" \
+            --appimagetool "$package_tmp/tools/appimagetool" --appimage-runtime "$package_tmp/tools/runtime"
+        ;;
+    appimage-smoke)
+        apt-get update
+        apt-get install -y --no-install-recommends dbus-daemon xvfb xauth x11-utils iproute2 \
+            fonts-dejavu-core libgl1 libegl1
+        "$package_smoke" "$package_output/GTKSnitch-$package_version-$(uname -m).AppImage"
+        ;;
+    *) printf 'Unknown package target %s\n' "$package_target" >&2; exit 1 ;;
+esac

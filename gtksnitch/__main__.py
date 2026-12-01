@@ -4211,6 +4211,18 @@ class Application(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(
             display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
+        shortcut_motion = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(display, shortcut_motion, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+
+        def refresh_shortcut_motion(settings, _property=None):
+            shortcut_motion.load_from_string('' if motion_enabled(settings) else
+                                             '.shortcut-keycap { transition-property: none; }')
+
+        settings = Gtk.Settings.get_for_display(display)
+        settings.connect('notify::gtk-enable-animations', refresh_shortcut_motion)
+        if settings.find_property('gtk-interface-reduced-motion') is not None:
+            settings.connect('notify::gtk-interface-reduced-motion', refresh_shortcut_motion)
+        refresh_shortcut_motion(settings)
         if not self.demo:
             self.prompt_controller = ConnectionPromptController(self, workspace.prompt_defaults)
             try:
@@ -4465,8 +4477,11 @@ class Application(Adw.Application):
         window = self.get_active_window() or self.dashboard_window()
         if window is None or self.shortcut_dialog is not None:
             return
-        launcher = ('flatpak run io.github.gtksnitch.Monitor --control-center' if self.host else
-                    join_arguments((str(Path(__file__).resolve().parent.parent / 'run'), '--control-center')))
+        if self.host:
+            launcher = 'flatpak run io.github.gtksnitch.Monitor --control-center'
+        else:
+            executable = os.environ.get('APPIMAGE') or str(Path(__file__).resolve().parent.parent / 'run')
+            launcher = join_arguments((executable, '--control-center'))
         self.shortcut_dialog = ControlCenterShortcutDialog(window, self.control_center_shortcut, launcher)
         self.shortcut_dialog.connect('closed', self.close_control_center_shortcut)
         self.shortcut_dialog.present(window)

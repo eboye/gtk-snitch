@@ -19,6 +19,8 @@ https://github.com/user-attachments/assets/d7f5c0b7-c2b5-4bfd-8f2d-47bfe6cb4e92
 
 ## Installation
 
+GTKSnitch builds as a Debian/Ubuntu package, Fedora and openSUSE RPMs, an Arch package, a Flatpak, and an AppImage. See the [Linux packages guide](docs/packaging.md) for downloads, distro requirements, and build commands.
+
 Clone the repository and run the demo with sample connections.
 
 ```sh
@@ -27,7 +29,7 @@ cd gtk-snitch
 ./run --demo
 ```
 
-The native launcher needs Python 3, PyGObject, Pycairo, NumPy, GTK 4.16 or later, libadwaita, and librsvg with its introspection bindings. Live socket monitoring also uses the `ss` command from iproute2. See the [native setup guide](docs/user-guide.md#run) for package names and optional dependencies.
+The native launcher needs Python 3, PyGObject, Pycairo, NumPy, GTK 4.16 or later, libadwaita 1.7 or later, and librsvg with its introspection bindings. Live socket monitoring also uses the `ss` command from iproute2. See the [native setup guide](docs/user-guide.md#run) for package names and optional dependencies.
 
 ### Build and install the Flatpak
 
