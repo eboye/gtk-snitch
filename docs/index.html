@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="See where Linux apps connect, inspect network activity, and manage firewall rules from a native GTK 4 desktop app.">
+  <meta name="theme-color" content="#0b1b25">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="GTKSnitch | Network monitor for Linux">
+  <meta property="og:description" content="See where your apps connect and decide what gets through.">
+  <meta property="og:image" content="https://eboye.github.io/gtk-snitch/media/gtksnitch-trailer-poster.jpg">
+  <link rel="canonical" href="https://eboye.github.io/gtk-snitch/">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+  <title>GTKSnitch | Network monitor for Linux</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="dark-stage">
+    <header class="shell masthead">
+      <a class="brand" href="./">
+        <img src="assets/icon.svg" width="38" height="38" alt="">
+        <span>GTKSnitch</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/eboye/gtk-snitch">GitHub</a>
+      </nav>
+    </header>
+    <main id="main">
+      <section class="shell hero" aria-labelledby="hero-title">
+        <div class="hero-intro">
+          <p class="platform">Network monitor for Linux</p>
+          <h1 id="hero-title">See where your apps connect.</h1>
+          <p class="intro">Follow live connections across a map, find the app behind a request, and choose what to allow or block.</p>
+          <a class="button primary" href="#install">Get started</a>
+        </div>
+        <figure class="trailer" id="trailer">
+          <div class="video-frame">
+            <video id="trailer-video" controls playsinline preload="none"
+                   width="3840" height="2160" poster="media/gtksnitch-trailer-poster.jpg"
+                   aria-label="GTKSnitch trailer" aria-describedby="trailer-description">
+              <source src="media/gtksnitch-trailer.mp4" type="video/mp4">
+              <track kind="captions" label="English" srclang="en" src="media/gtksnitch-trailer.vtt">
+              <a href="media/gtksnitch-trailer.mp4">Download the GTKSnitch trailer</a>
+            </video>
+            <button class="play" type="button" aria-controls="trailer-video" hidden>
+              <span aria-hidden="true">▶</span> Play trailer
+            </button>
+          </div>
+          <figcaption>
+            <span id="trailer-description">30-second trailer with text overlays, app footage, and music</span>
+            <a href="media/gtksnitch-showcase-4k.mp4">Watch the full 4K showcase</a>
+          </figcaption>
+        </figure>
+      </section>
+      <section class="surface" id="features" aria-labelledby="features-title">
+        <div class="shell feature-body">
+          <div class="feature-lead">
+            <h2 id="features-title">From a line on the map to the process behind it.</h2>
+            <p>Start with the live view. Select a connection to inspect its destination, parent process, and recent traffic.</p>
+          </div>
+          <figure class="app-shot">
+            <img src="assets/connections.webp" width="1440" height="810" loading="lazy"
+                 alt="GTKSnitch showing routes from Belgrade to destinations around the world, with processes and connection details alongside the map.">
+            <figcaption>GTKSnitch desktop app with sample traffic</figcaption>
+          </figure>
+          <div class="features">
+            <article>
+              <h3>Follow a route</h3>
+              <p>See destinations on an offline map or 3D globe. Inspect saved traceroute hops and see which connections use a VPN tunnel.</p>
+            </article>
+            <article>
+              <h3>Investigate activity</h3>
+              <p>Filter by application, hostname, or address. Open a traffic spike to see the processes that contributed, or export a selected range as CSV.</p>
+            </article>
+            <article>
+              <h3>Manage access</h3>
+              <p>Review connection requests, manage firewall profiles, and block known tracking domains. Enforcement depends on the installed firewall backend.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+      <section id="install" class="shell install" aria-labelledby="install-title">
+        <div>
+          <h2 id="install-title">Try GTKSnitch</h2>
+          <p>Clone the project and run the demo with sample traffic. For live monitoring and firewall controls, follow the setup guide for your Linux system.</p>
+          <a class="button secondary" href="https://github.com/eboye/gtk-snitch/blob/main/docs/user-guide.md#flatpak">Flatpak instructions</a>
+          <a class="docs-link" href="https://github.com/eboye/gtk-snitch/blob/main/docs/user-guide.md">Read the user guide</a>
+        </div>
+        <div class="code-panel">
+          <div class="code-header">
+            <h3>Run the demo</h3>
+            <button class="copy" type="button" aria-controls="demo-command" hidden>Copy commands</button>
+          </div>
+          <pre><code id="demo-command">git clone https://github.com/eboye/gtk-snitch.git
+cd gtk-snitch
+./run --demo</code></pre>
+          <p class="copy-status" role="status"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.svg" width="32" height="32" alt="">
+        <span>GTKSnitch</span>
+      </a>
+      <nav aria-label="Project resources">
+        <a href="https://github.com/eboye/gtk-snitch">Source code</a>
+        <a href="https://github.com/eboye/gtk-snitch/issues">Report an issue</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

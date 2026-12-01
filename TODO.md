@@ -58,7 +58,7 @@ Apply this checklist whenever a feature adds or changes an Undo or Redo action.
 
 ## Firewall enforcement and app identity
 
-- [x] Support stable, verifiable app identity across updates and moves through an [administrator-approved executable catalogue](README.md#firewall-rules).
+- [x] Support stable, verifiable app identity across updates and moves through an [administrator-approved executable catalogue](docs/user-guide.md#firewall-rules).
 - [x] Investigate per-app inbound enforcement. See the [Linux firewall scope and identity findings](RESEARCH.md#linux-firewall-scope-and-identity).
 - [x] Add Current user, System accounts, and All users scopes for outgoing nftables rules.
 - [x] Add OpenSnitch prompt lifetimes that expire when the requesting process exits or the graphical login ends.
