@@ -164,15 +164,27 @@ h3 { font-size: 1.18rem; letter-spacing: -.021em; }
 .install {
   display: grid;
   grid-template-columns: 1fr minmax(0, .94fr);
-  gap: 2rem clamp(2rem, 6vw, 6rem);
-  align-items: center;
+  grid-template-areas: "intro packages" "demo packages";
+  grid-template-rows: auto 1fr;
+  gap: 1.6rem clamp(2rem, 6vw, 6rem);
+  align-items: start;
   padding-block: clamp(3.6rem, 7.5vw, 7rem);
 }
 .install p { color: var(--muted); margin: 1rem 0 1.4rem; max-width: 48ch; }
 .secondary { border-color: #74b9aa; color: #ccffed; margin-right: 1rem; }
 .secondary:hover { background: #1e3d43; }
 .docs-link { color: var(--muted); display: inline-block; padding-block: .6rem; }
-.code-panel { min-width: 0; border: 1px solid #526d79; border-radius: .65rem; background: #0a1720; }
+.install-intro { grid-area: intro; }
+.code-panel { grid-area: demo; }
+.package-panel { grid-area: packages; }
+.code-panel, .package-panel { min-width: 0; border: 1px solid #526d79; border-radius: .65rem; background: #0a1720; }
+.package-panel a { color: var(--accent); font-size: .875rem; }
+.package-panel a:hover { color: #fff; }
+.package-list { margin: 0; padding: 0 1.15rem; list-style: none; }
+.package-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem .8rem; min-height: 3.05rem; padding-block: .45rem; }
+.package-list li + li { border-top: 1px solid var(--line); }
+.package-options { display: flex; flex-wrap: wrap; gap: .25rem .8rem; }
+.package-list a { display: inline-block; padding-block: .38rem; }
 .code-header { padding: .7rem 1.15rem; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
 .code-header h3 { font-size: 1rem; }
 .copy { border: 1px solid #63808c; border-radius: .4rem; background: #142c37; color: #ebf8f7; font-size: .875rem; font-weight: 620; padding: .4rem .65rem; min-height: 2.25rem; }
@@ -194,7 +206,7 @@ pre { margin: 0; padding: 1.18rem 1.15rem .6rem; overflow-wrap: anywhere; white-
   .hero-intro { max-width: 42rem; }
   h1 { max-width: 14ch; }
   .feature-lead { grid-template-columns: 1fr; gap: .95rem; }
-  .install { grid-template-columns: minmax(0, 1fr); }
+  .install { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "packages" "demo"; grid-template-rows: auto; }
 }
 @media (max-width: 37rem) {
   h1 { font-size: 2.95rem; }

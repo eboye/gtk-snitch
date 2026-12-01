@@ -1,40 +1,40 @@
 # Linux packages
 
-Builds use the same GTKSnitch source, application ID, and desktop metadata across formats. Sign in to GitHub to download an artifact from a successful [Linux packages workflow run](https://github.com/eboye/gtk-snitch/actions/workflows/packages.yml), or build it from a checkout.
+Builds use the same GTKSnitch source, application ID, and desktop metadata across formats. Download installers from the [latest GTKSnitch release](https://github.com/eboye/gtk-snitch/releases/latest), or build from a checkout. Development builds are also available through the [Linux packages workflow](https://github.com/eboye/gtk-snitch/actions/workflows/packages.yml).
 
 | Format | Distribution or runtime | Artifact |
 | --- | --- | --- |
-| Debian package | Debian 13, Ubuntu 26.04, and distributions with the same dependencies | `gtksnitch_0.0.0-1_all.deb` |
-| Fedora RPM | Fedora 44 | `gtksnitch-0.0.0-1.fedora.noarch.rpm` |
-| openSUSE RPM | openSUSE Tumbleweed | `gtksnitch-0.0.0-1.suse.noarch.rpm` |
-| Pacman package | Arch Linux and compatible Arch-based systems | `gtksnitch-0.0.0-1-any.pkg.tar.zst` |
-| Flatpak | GNOME Platform 51 on x86-64 or ARM64 | `GTKSnitch-0.0.0-x86_64.flatpak` or `GTKSnitch-0.0.0-aarch64.flatpak` |
-| AppImage | x86-64 or ARM64 desktop Linux with glibc 2.41 or later | `GTKSnitch-0.0.0-x86_64.AppImage` or `GTKSnitch-0.0.0-aarch64.AppImage` |
+| Debian package | Debian 13, Ubuntu 26.04, and distributions with the same dependencies | `gtksnitch_0.1.0-1_all.deb` |
+| Fedora RPM | Fedora 44 | `gtksnitch-0.1.0-1.fedora.noarch.rpm` |
+| openSUSE RPM | openSUSE Tumbleweed | `gtksnitch-0.1.0-1.suse.noarch.rpm` |
+| Pacman package | Arch Linux and compatible Arch-based systems | `gtksnitch-0.1.0-1-any.pkg.tar.zst` |
+| Flatpak | GNOME Platform 51 on x86-64 or ARM64 | `GTKSnitch-0.1.0-x86_64.flatpak` or `GTKSnitch-0.1.0-aarch64.flatpak` |
+| AppImage | x86-64 or ARM64 desktop Linux with glibc 2.41 or later | `GTKSnitch-0.1.0-x86_64.AppImage` or `GTKSnitch-0.1.0-aarch64.AppImage` |
 
 The native packages require distro-provided GTK 4.16 or newer and libadwaita 1.7 or newer. Older distributions, including Ubuntu 24.04, can use the Flatpak if they can install the GNOME 51 runtime.
 
 ## Install
 
-Use the command for your distribution. The examples use the default development version. Run them from the directory containing the downloaded package.
+Use the command for your distribution. The examples use release 0.1.0. Run them from the directory containing the downloaded package.
 
 | Package | Command |
 | --- | --- |
-| Debian or Ubuntu | `sudo apt install ./gtksnitch_0.0.0-1_all.deb` |
-| Fedora | `sudo dnf install ./gtksnitch-0.0.0-1.fedora.noarch.rpm` |
-| openSUSE | `sudo zypper install --allow-unsigned-rpm ./gtksnitch-0.0.0-1.suse.noarch.rpm` |
-| Arch | `sudo pacman -U ./gtksnitch-0.0.0-1-any.pkg.tar.zst` |
-| Flatpak (x86-64 example) | `flatpak install --user ./GTKSnitch-0.0.0-x86_64.flatpak` |
+| Debian or Ubuntu | `sudo apt install ./gtksnitch_0.1.0-1_all.deb` |
+| Fedora | `sudo dnf install ./gtksnitch-0.1.0-1.fedora.noarch.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./gtksnitch-0.1.0-1.suse.noarch.rpm` |
+| Arch | `sudo pacman -U ./gtksnitch-0.1.0-1-any.pkg.tar.zst` |
+| Flatpak (x86-64 example) | `flatpak install --user ./GTKSnitch-0.1.0-x86_64.flatpak` |
 
 Start a native installation from the desktop app menu or with `gtksnitch`. Start the Flatpak with `flatpak run io.github.gtksnitch.Monitor`. Add `--demo` to try the map with sample traffic.
 
 The AppImage bundles Python and GTK. It uses the host's kernel, graphics drivers, fonts, and command-line tools. Install iproute2 for live socket monitoring. Run the file from a directory you keep for applications so desktop shortcuts can find it later.
 
 ```sh
-chmod +x GTKSnitch-0.0.0-x86_64.AppImage
-./GTKSnitch-0.0.0-x86_64.AppImage
+chmod +x GTKSnitch-0.1.0-x86_64.AppImage
+./GTKSnitch-0.1.0-x86_64.AppImage
 ```
 
-If FUSE is unavailable, run `APPIMAGE_EXTRACT_AND_RUN=1 ./GTKSnitch-0.0.0-x86_64.AppImage`.
+If FUSE is unavailable, run `APPIMAGE_EXTRACT_AND_RUN=1 ./GTKSnitch-0.1.0-x86_64.AppImage`.
 
 After installing the Flatpak, run `./packaging/install-host-helper` from a matching source checkout to enable live monitoring and firewall controls. The [Flatpak setup guide](user-guide.md#flatpak) lists the host requirements. Use the [setup wizard](user-guide.md#first-time-setup) to check for optional OpenSnitch, nftables, traceroute, or packet capture support. The optional privileged UDP and firewall integrations have their own setup steps.
 

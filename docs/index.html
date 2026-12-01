@@ -25,7 +25,7 @@
       </a>
       <nav aria-label="Main navigation">
         <a href="#features">Features</a>
-        <a href="#install">Install</a>
+        <a href="#install">Download</a>
         <a href="https://github.com/eboye/gtk-snitch">GitHub</a>
       </nav>
     </header>
@@ -35,7 +35,7 @@
           <p class="platform">Network monitor for Linux</p>
           <h1 id="hero-title">See where your apps connect.</h1>
           <p class="intro">Follow live connections across a map, find the app behind a request, and choose what to allow or block.</p>
-          <a class="button primary" href="#install">Get started</a>
+          <a class="button primary" href="#install">Download for Linux</a>
         </div>
         <figure class="trailer" id="trailer">
           <div class="video-frame">
@@ -87,15 +87,53 @@
         </div>
       </section>
       <section id="install" class="shell install" aria-labelledby="install-title">
-        <div>
-          <h2 id="install-title">Try GTKSnitch</h2>
-          <p>Clone the project and run the demo with sample traffic. For live monitoring and firewall controls, follow the setup guide for your Linux system.</p>
-          <a class="button secondary" href="https://github.com/eboye/gtk-snitch/blob/main/docs/user-guide.md#flatpak">Flatpak instructions</a>
-          <a class="docs-link" href="https://github.com/eboye/gtk-snitch/blob/main/docs/user-guide.md">Read the user guide</a>
+        <div class="install-intro">
+          <h2 id="install-title">Download GTKSnitch</h2>
+          <p>Choose a package for your Linux distribution, or use Flatpak or AppImage. The installation guide covers system requirements and setup for live monitoring.</p>
+          <a class="button secondary" href="https://github.com/eboye/gtk-snitch/releases/latest">Latest release</a>
+          <a class="docs-link" href="https://github.com/eboye/gtk-snitch/blob/main/docs/packaging.md">Installation guide</a>
+        </div>
+        <div class="package-panel">
+          <div class="code-header">
+            <h3>GTKSnitch 0.1.0</h3>
+            <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/SHA256SUMS">Checksums</a>
+          </div>
+          <ul class="package-list">
+            <li>
+              <span>Debian 13 / Ubuntu 26.04</span>
+              <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/gtksnitch_0.1.0-1_all.deb" aria-label=".deb for Debian and Ubuntu">.deb</a>
+            </li>
+            <li>
+              <span>Fedora</span>
+              <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/gtksnitch-0.1.0-1.fedora.noarch.rpm" aria-label=".rpm for Fedora">.rpm</a>
+            </li>
+            <li>
+              <span>openSUSE Tumbleweed</span>
+              <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/gtksnitch-0.1.0-1.suse.noarch.rpm" aria-label=".rpm for openSUSE">.rpm</a>
+            </li>
+            <li>
+              <span>Arch Linux</span>
+              <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/gtksnitch-0.1.0-1-any.pkg.tar.zst" aria-label=".pkg.tar.zst for Arch Linux">.pkg.tar.zst</a>
+            </li>
+            <li>
+              <span>Flatpak</span>
+              <div class="package-options">
+                <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/GTKSnitch-0.1.0-x86_64.flatpak" aria-label="x86-64 Flatpak">x86-64</a>
+                <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/GTKSnitch-0.1.0-aarch64.flatpak" aria-label="ARM64 Flatpak">ARM64</a>
+              </div>
+            </li>
+            <li>
+              <span>AppImage</span>
+              <div class="package-options">
+                <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/GTKSnitch-0.1.0-x86_64.AppImage" aria-label="x86-64 AppImage">x86-64</a>
+                <a href="https://github.com/eboye/gtk-snitch/releases/download/v0.1.0/GTKSnitch-0.1.0-aarch64.AppImage" aria-label="ARM64 AppImage">ARM64</a>
+              </div>
+            </li>
+          </ul>
         </div>
         <div class="code-panel">
           <div class="code-header">
-            <h3>Run the demo</h3>
+            <h3>Run the demo from source</h3>
             <button class="copy" type="button" aria-controls="demo-command" hidden>Copy commands</button>
           </div>
           <pre><code id="demo-command">git clone https://github.com/eboye/gtk-snitch.git

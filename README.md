@@ -2,7 +2,7 @@
 
 GTKSnitch is a network monitor and firewall companion for Linux, built with GTK 4 and libadwaita. See where your applications connect, inspect the processes behind those connections, and manage access through supported firewall backends.
 
-[Project website](https://eboye.github.io/gtk-snitch/) · [Installation](#installation) · [User guide](docs/user-guide.md) · [Report an issue](https://github.com/eboye/gtk-snitch/issues)
+[Project website](https://eboye.github.io/gtk-snitch/) · [Download](https://github.com/eboye/gtk-snitch/releases/latest) · [Installation](#installation) · [User guide](docs/user-guide.md) · [Report an issue](https://github.com/eboye/gtk-snitch/issues)
 
 ## Trailer
 
@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/d7f5c0b7-c2b5-4bfd-8f2d-47bfe6cb4e92
 
 ## Installation
 
-GTKSnitch builds as a Debian/Ubuntu package, Fedora and openSUSE RPMs, an Arch package, a Flatpak, and an AppImage. See the [Linux packages guide](docs/packaging.md) for downloads, distro requirements, and build commands.
+Download a Debian/Ubuntu package, Fedora or openSUSE RPM, Arch package, Flatpak, or AppImage from the [latest release](https://github.com/eboye/gtk-snitch/releases/latest). See the [Linux packages guide](docs/packaging.md) for distro requirements, installation, and build commands.
 
 Clone the repository and run the demo with sample connections.
 
