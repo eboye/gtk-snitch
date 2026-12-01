@@ -3,6 +3,7 @@ set -eu
 app_dir=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)}
 app_usr="$app_dir/usr"
 app_lib="$app_usr/lib/@TRIPLET@"
+export LD_LIBRARY_PATH="$app_lib"
 export PYTHONHOME="$app_usr"
 export PYTHONPATH="$app_usr/lib/gtksnitch:$app_usr/lib/python3/dist-packages"
 export PYTHONNOUSERSITE=1

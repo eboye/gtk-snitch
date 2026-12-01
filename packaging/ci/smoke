@@ -23,7 +23,7 @@ exec xvfb-run -a dbus-run-session -- sh -eu -c '
     trap cleanup EXIT
     for smoke_attempt in $(seq 1 30); do
         if xwininfo -root -tree | grep -q "\"GTKSnitch\""; then
-            if grep -Eq "Theme parser error|Failed to load icon .*Unrecognized image file format" "$smoke_log"; then
+            if grep -Eq "Theme parser error|Unable to load resource for composite template|Failed to load icon .*Unrecognized image file format" "$smoke_log"; then
                 exit 1
             fi
             printf "GTKSnitch demo window opened.\n"

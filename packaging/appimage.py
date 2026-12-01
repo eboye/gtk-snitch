@@ -46,13 +46,6 @@ def library_dependencies(binaries):
     return libraries
 
 
-def relocate_elf(binary, library_dir):
-    relative = os.path.relpath(library_dir, binary.parent)
-    search_path = f'$ORIGIN/{relative}' if relative != '.' else '$ORIGIN'
-    # Use DT_RPATH so GI and GTK can also dlopen indirect dependencies by name.
-    subprocess.run(['patchelf', '--force-rpath', '--set-rpath', search_path, binary], check=True)
-
-
 def stage_runtime(root):
     usr = root / 'usr'
     triplet = sysconfig.get_config_var('MULTIARCH')
@@ -104,11 +97,7 @@ def stage_runtime(root):
     for name in GI_LIBRARIES:
         libraries.setdefault(name, host_lib / name)
     for name, source in libraries.items():
-        destination = lib / name
-        shutil.copy2(source, destination)
-        binaries.append(destination)
-    for binary in binaries:
-        relocate_elf(binary, lib)
+        shutil.copy2(source, lib / name)
     # Keep Debian's third-party copyright notices with the bundled runtime.
     for notice in Path('/usr/share/doc').glob('*/copyright'):
         destination = share / 'doc' / notice.relative_to('/usr/share/doc')
@@ -133,8 +122,8 @@ def build_appimage(version, output, work, appimagetool, runtime, stage_native):
     launcher.write_text((PACKAGING / 'native/AppRun').read_text().replace('@TRIPLET@', triplet))
     launcher.chmod(0o755)
     shutil.copy2(PACKAGING / f'{APP_ID}.desktop', root / f'{APP_ID}.desktop')
-    icon = root / f'{APP_ID}.svg'
-    shutil.copy2(PACKAGING / icon.name, icon)
+    icon = root / f'{APP_ID}.png'
+    subprocess.run(['rsvg-convert', '-w', '256', '-h', '256', '-o', icon, PACKAGING / f'{APP_ID}.svg'], check=True)
     (root / '.DirIcon').symlink_to(icon.name)
     shutil.copy2(PACKAGING / 'native/appimage-launch.py', root / 'usr/lib/gtksnitch/appimage-launch.py')
     artifact = work / f'GTKSnitch-{version}-{arch}.AppImage'

@@ -48,8 +48,8 @@ case "$package_target" in
         ;;
     appimage)
         apt-get update
-        apt-get install -y --no-install-recommends python3 ca-certificates curl patchelf \
-            file libgdk-pixbuf2.0-bin glib-networking libglib2.0-bin squashfs-tools desktop-file-utils \
+        apt-get install -y --no-install-recommends python3 ca-certificates curl \
+            file librsvg2-bin libgdk-pixbuf2.0-bin glib-networking libglib2.0-bin squashfs-tools desktop-file-utils \
             python3-grpcio python3-protobuf gir1.2-xdpgtk4-1.0 gir1.2-ostree-1.0
         package_tmp=$(mktemp -d)
         trap 'rm -rf "$package_tmp"' EXIT
