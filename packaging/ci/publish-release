@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+release_tag=$1
+if [[ ! $release_tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    printf 'Expected a release tag in vX.Y.Z format. Got %s\n' "$release_tag" >&2
+    exit 1
+fi
+release_version=${release_tag#v}
+cd -- "$2"
+
+release_packages=(
+    "gtksnitch_${release_version}-1_all.deb"
+    "gtksnitch-$release_version-1.fedora.noarch.rpm"
+    "gtksnitch-$release_version-1.suse.noarch.rpm"
+    "gtksnitch-$release_version-1-any.pkg.tar.zst"
+    "GTKSnitch-$release_version-x86_64.AppImage"
+    "GTKSnitch-$release_version-aarch64.AppImage"
+    "GTKSnitch-$release_version-x86_64.flatpak"
+    "GTKSnitch-$release_version-aarch64.flatpak"
+)
+
+for release_package in "${release_packages[@]}"; do
+    if [[ ! -f $release_package || ! -s $release_package ]]; then
+        printf 'Missing or empty release package %s\n' "$release_package" >&2
+        exit 1
+    fi
+done
+
+if release_draft=$(gh release view "$release_tag" --json isDraft --jq .isDraft); then
+    if [[ $release_draft == false ]]; then
+        printf 'Release %s is already published.\n' "$release_tag"
+        exit 0
+    fi
+else
+    gh release create "$release_tag" --verify-tag --draft --generate-notes \
+        --title "GTKSnitch $release_version" \
+        --notes '[Installation guide](https://github.com/eboye/gtk-snitch/blob/main/docs/packaging.md)'
+fi
+
+sha256sum -- "${release_packages[@]}" > SHA256SUMS
+gh release upload "$release_tag" --clobber "${release_packages[@]}" SHA256SUMS
+gh release edit "$release_tag" --draft=false

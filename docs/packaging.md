@@ -61,4 +61,15 @@ docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" debian:trixie-slim \
   /src/packaging/ci/native-build appimage 1.2.3 /out
 ```
 
-The [Linux packages workflow](../.github/workflows/packages.yml) builds and smoke-tests the packages and uploads them as Actions artifacts. Run it manually with a version or push a tag such as `v1.2.3`. Development builds default to `0.0.0`.
+The [Linux packages workflow](../.github/workflows/packages.yml) builds and smoke-tests the packages and uploads them as Actions artifacts. Development builds default to `0.0.0`. You can also run the workflow manually with a package version.
+
+## Publish a release
+
+Push a new tag in `vX.Y.Z` format from a commit that includes the release workflow.
+
+```sh
+git tag -a v1.2.3 -m 'GTKSnitch 1.2.3'
+git push origin refs/tags/v1.2.3
+```
+
+Once all eight package builds and smoke tests pass, GitHub Actions publishes a release with generated notes, the packages, and `SHA256SUMS`. If an upload fails, rerun the failed job to finish the draft. The landing page’s **Latest release** button opens the latest published release.
