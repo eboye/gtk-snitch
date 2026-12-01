@@ -69,16 +69,16 @@ nav a:hover, .docs-link:hover, figcaption a:hover { color: var(--accent); }
   gap: clamp(1.75rem, 4vw, 4rem);
   padding-block: clamp(3.75rem, 7.8vw, 8.25rem);
 }
-.platform { font-weight: 700; color: var(--accent); }
+.platform { font-weight: 500; color: var(--accent); }
 h1 {
-  font-size: clamp(2.85rem, 5.35vw, 5.5rem);
+  font-size: 4.85rem;
   font-weight: 750;
   line-height: .99;
   letter-spacing: -.075em;
   max-width: 11ch;
   margin: .85rem 0 1.3rem;
 }
-.intro { color: var(--muted); font-size: clamp(1rem, 1.4vw, 1.23rem); max-width: 36ch; }
+.intro { color: var(--muted); font-size: 1.18rem; max-width: 36ch; }
 .button {
   display: inline-flex;
   align-items: center;
@@ -134,6 +134,7 @@ video:focus-visible { outline-offset: -5px; }
   font-size: .875rem;
 }
 .trailer figcaption a { color: var(--accent); }
+.media-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
 
 .surface { color-scheme: light; background: #eff5f3; color: #102932; }
 .feature-body { padding-block: clamp(3.75rem, 7vw, 6.75rem); }
@@ -145,7 +146,7 @@ video:focus-visible { outline-offset: -5px; }
   margin-bottom: clamp(1.6rem, 4vw, 2.8rem);
 }
 h2 {
-  font-size: clamp(2.1rem, 4vw, 3.65rem);
+  font-size: 3.4rem;
   line-height: 1.05;
   font-weight: 750;
   letter-spacing: -.055em;
@@ -181,6 +182,13 @@ pre { margin: 0; padding: 1.18rem 1.15rem .6rem; overflow-wrap: anywhere; white-
 .site-footer { border-top: 1px solid var(--line); background: #091722; }
 .footer-inner { padding-block: 1.4rem; }
 
+@media (max-width: 74rem) {
+  h1 { font-size: 4.15rem; }
+  h2 { font-size: 2.95rem; }
+}
+@media (max-width: 63rem) {
+  h1 { font-size: 3.6rem; }
+}
 @media (max-width: 55rem) {
   .hero { grid-template-columns: minmax(0, 1fr); }
   .hero-intro { max-width: 42rem; }
@@ -189,6 +197,9 @@ pre { margin: 0; padding: 1.18rem 1.15rem .6rem; overflow-wrap: anywhere; white-
   .install { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 37rem) {
+  h1 { font-size: 2.95rem; }
+  h2 { font-size: 2.2rem; }
+  .intro { font-size: 1.05rem; }
   .masthead { padding-block: .75rem; }
   .masthead .brand img { width: 30px; height: 30px; }
   nav { font-size: .875rem; column-gap: .78rem; }

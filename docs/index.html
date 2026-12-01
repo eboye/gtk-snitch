@@ -29,7 +29,7 @@
         <a href="https://github.com/eboye/gtk-snitch">GitHub</a>
       </nav>
     </header>
-    <main id="main">
+    <main id="main" tabindex="-1">
       <section class="shell hero" aria-labelledby="hero-title">
         <div class="hero-intro">
           <p class="platform">Network monitor for Linux</p>
@@ -40,11 +40,11 @@
         <figure class="trailer" id="trailer">
           <div class="video-frame">
             <video id="trailer-video" controls playsinline preload="none"
-                   width="3840" height="2160" poster="media/gtksnitch-trailer-poster.jpg"
+                   width="1920" height="1080" poster="assets/trailer-poster.webp"
                    aria-label="GTKSnitch trailer" aria-describedby="trailer-description">
-              <source src="media/gtksnitch-trailer.mp4" type="video/mp4">
+              <source src="media/gtksnitch-trailer-web.mp4" type="video/mp4">
               <track kind="captions" label="English" srclang="en" src="media/gtksnitch-trailer.vtt">
-              <a href="media/gtksnitch-trailer.mp4">Download the GTKSnitch trailer</a>
+              Your browser cannot play this video.
             </video>
             <button class="play" type="button" aria-controls="trailer-video" hidden>
               <span aria-hidden="true">▶</span> Play trailer
@@ -52,7 +52,10 @@
           </div>
           <figcaption>
             <span id="trailer-description">30-second trailer with text overlays, app footage, and music</span>
-            <a href="media/gtksnitch-showcase-4k.mp4">Watch the full 4K showcase</a>
+            <span class="media-links">
+              <a href="media/gtksnitch-trailer.mp4" download>Download 4K trailer</a>
+              <a href="media/gtksnitch-showcase-4k.mp4">Full 4K showcase</a>
+            </span>
           </figcaption>
         </figure>
       </section>
@@ -68,16 +71,16 @@
             <figcaption>GTKSnitch desktop app with sample traffic</figcaption>
           </figure>
           <div class="features">
-            <article>
-              <h3>Follow a route</h3>
+            <article aria-labelledby="feature-route">
+              <h3 id="feature-route">Follow a route</h3>
               <p>See destinations on an offline map or 3D globe. Inspect saved traceroute hops and see which connections use a VPN tunnel.</p>
             </article>
-            <article>
-              <h3>Investigate activity</h3>
+            <article aria-labelledby="feature-traffic">
+              <h3 id="feature-traffic">Investigate activity</h3>
               <p>Filter by application, hostname, or address. Open a traffic spike to see the processes that contributed, or export a selected range as CSV.</p>
             </article>
-            <article>
-              <h3>Manage access</h3>
+            <article aria-labelledby="feature-firewall">
+              <h3 id="feature-firewall">Manage access</h3>
               <p>Review connection requests, manage firewall profiles, and block known tracking domains. Enforcement depends on the installed firewall backend.</p>
             </article>
           </div>
