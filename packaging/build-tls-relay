@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+    printf '%s\n' "Usage: $0 existing-output-directory" >&2
+    exit 2
+fi
+
+output=$(CDPATH='' cd -- "$1" && pwd)
+packaging=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+build=$(mktemp -d "$output/.tls-relay.XXXXXX")
+trap 'rm -rf -- "$build"' EXIT
+
+host_include=$("${CC:-cc}" -print-multiarch 2>/dev/null || :)
+set --
+if [ -n "$host_include" ] && [ -d "/usr/include/$host_include" ]; then
+    set -- -isystem "/usr/include/$host_include"
+fi
+"${CLANG:-clang}" -O2 -g -Wall -Wextra -Werror -target bpf "$@" \
+    -c "$packaging/tls-relay.bpf.c" -o "$build/tls-relay.bpf.o"
+
+bpf_flags=$(pkg-config --cflags --libs libbpf)
+# pkg-config emits separate compiler and linker arguments.
+# shellcheck disable=SC2086
+"${CC:-cc}" -O2 -Wall -Wextra -Werror "$packaging/tls-relay-load.c" $bpf_flags -o "$build/tls-relay-load"
+# shellcheck disable=SC2086
+"${CC:-cc}" -O2 -fPIC -shared -Wall -Wextra -Werror "$packaging/tls-relay-evidence.c" $bpf_flags \
+    -o "$build/tls-relay-evidence.so"
+mv -- "$build/tls-relay.bpf.o" "$build/tls-relay-load" "$build/tls-relay-evidence.so" "$output"

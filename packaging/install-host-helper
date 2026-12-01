@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")"
+host_id=io.github.gtksnitch.Host
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+host_dir="$data_dir/gtksnitch/host"
+native_launcher="$(cd .. && pwd -P)/run"
+/usr/bin/python3 -c 'from gi.repository import Gio, GLib'
+
+install -d "$host_dir/gtksnitch" "$data_dir/dbus-1/services" "$config_dir/systemd/user"
+install -m644 ../gtksnitch/*.py "$host_dir/gtksnitch/"
+install -m755 gtksnitch-host-launch "$host_dir/run"
+cat > "$config_dir/systemd/user/gtksnitch-host.service" <<UNIT
+[Unit]
+Description=GTKSnitch host network helper
+
+[Service]
+Type=dbus
+BusName=$host_id
+ExecStart="$host_dir/run"
+UNIT
+cat > "$config_dir/systemd/user/gtksnitch-app-hash-watch.service" <<UNIT
+[Unit]
+Description=GTKSnitch managed app hash alerts
+
+[Service]
+Type=simple
+WorkingDirectory=$host_dir
+ExecStart=/usr/bin/python3 -m gtksnitch.app_hash_watch "$native_launcher"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+cat > "$data_dir/dbus-1/services/$host_id.service" <<SERVICE
+[D-BUS Service]
+Name=$host_id
+Exec="$host_dir/run"
+SystemdService=gtksnitch-host.service
+SERVICE
+systemctl --user daemon-reload
+systemctl --user try-restart gtksnitch-host.service
+if (cd "$host_dir" && /usr/bin/python3 -m gtksnitch.app_hash_watch --has-watches); then
+    systemctl --user enable gtksnitch-app-hash-watch.service
+    systemctl --user restart gtksnitch-app-hash-watch.service
+fi

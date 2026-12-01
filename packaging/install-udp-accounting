@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+cd -- "$(dirname -- "$0")"
+
+case "${SUDO_UID:-}" in
+    ''|*[!0-9]*|0) echo 'Run this installer with sudo from your desktop user account.' >&2; exit 1 ;;
+esac
+if [ "$(id -u)" != 0 ]; then
+    echo 'Run this installer with sudo from your desktop user account.' >&2
+    exit 1
+fi
+
+observer_dir="$(mktemp -d /tmp/gtksnitch-udp-observer.XXXXXX)"
+trap 'rm -rf -- "$observer_dir"' EXIT
+host_include="$(cc -print-multiarch 2>/dev/null || :)"
+if [ -n "$host_include" ] && [ -d "/usr/include/$host_include" ]; then
+    set -- -isystem "/usr/include/$host_include"
+else
+    set --
+fi
+clang -O2 -g -target bpf "$@" -c udp-observer.bpf.c -o "$observer_dir/udp-observer.bpf.o"
+clang -O2 -g -target bpf "$@" -c udp-executable.bpf.c -o "$observer_dir/udp-executable.bpf.o"
+clang -O2 -g -target bpf "$@" -c udp-commandline.bpf.c -o "$observer_dir/udp-commandline.bpf.o"
+
+modprobe nf_conntrack
+modprobe nf_conntrack_netlink
+
+install -D -m644 "$observer_dir/udp-observer.bpf.o" /usr/local/libexec/gtksnitch-udp-observer-v4.bpf.o
+install -D -m644 "$observer_dir/udp-executable.bpf.o" /usr/local/libexec/gtksnitch-udp-executable-v5.bpf.o
+install -D -m644 "$observer_dir/udp-commandline.bpf.o" /usr/local/libexec/gtksnitch-udp-commandline.bpf.o
+install -D -m644 ../gtksnitch/conntrack.py /usr/local/libexec/gtksnitch-udp-accounting.py
+install -D -m644 gtksnitch-udp@.socket /etc/systemd/system/gtksnitch-udp@.socket
+install -D -m644 gtksnitch-udp@.service /etc/systemd/system/gtksnitch-udp@.service
+install -D -m644 gtksnitch-udp-modules.conf /etc/modules-load.d/gtksnitch-udp-accounting.conf
+install -D -m644 90-gtksnitch-udp-accounting.conf /etc/sysctl.d/90-gtksnitch-udp-accounting.conf
+sysctl -w net.netfilter.nf_conntrack_acct=1
+systemctl daemon-reload
+systemctl enable --now "gtksnitch-udp@$SUDO_UID.socket"
+systemctl try-restart "gtksnitch-udp@$SUDO_UID.service"

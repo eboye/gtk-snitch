@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+exec /usr/bin/python3 -I -c '
+import sys
+sys.path.insert(0, "/usr/local/lib/gtksnitch-tls")
+from gtksnitch.tls_relay_control import main
+main()
+' "$@"

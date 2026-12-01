@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+if [ "$(id -u)" != 0 ]; then
+    printf '%s\n' 'Run the TLS relay installer as root.' >&2
+    exit 1
+fi
+cd "$(dirname "$0")/.."
+tls_build=$(mktemp -d)
+trap 'rm -rf -- "$tls_build"' EXIT
+packaging/build-tls-relay "$tls_build"
+
+tls_python=/usr/local/lib/gtksnitch-tls/gtksnitch
+tls_native=/usr/local/libexec/gtksnitch-tls
+install -d -m 0755 "$tls_python" "$tls_native"
+for tls_module in __init__ executable_identity hostnames launch_provenance_client rule_lifetime \
+    tcp_socket_diagnostics tls_client_hello tls_relay tls_relay_broker tls_relay_control \
+    tls_relay_evidence tls_relay_kernel tls_relay_worker; do
+    install -m 0644 "gtksnitch/$tls_module.py" "$tls_python"
+done
+install -m 0755 packaging/gtksnitch-tls "$tls_build/tls-relay-load" "$tls_native"
+install -m 0644 "$tls_build/tls-relay.bpf.o" "$tls_build/tls-relay-evidence.so" "$tls_native"
+install -D -m 0644 packaging/gtksnitch-tls-gate.service /etc/systemd/system/gtksnitch-tls-gate.service
+install -D -m 0644 packaging/gtksnitch-tls-relay.service /etc/systemd/system/gtksnitch-tls-relay.service
+printf '%s\n' 'Installed the optional TLS workers and services. Configure the policy before enabling them.'

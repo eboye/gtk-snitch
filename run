@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")"
+if [ -n "${GTK_SNITCH_PYTHON:-}" ]; then
+    exec "$GTK_SNITCH_PYTHON" -m gtksnitch "$@"
+fi
+if [ -x .venv/bin/python ]; then
+    exec .venv/bin/python -m gtksnitch "$@"
+fi
+exec /usr/bin/python3 -m gtksnitch "$@"

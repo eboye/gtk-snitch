@@ -1,0 +1,88 @@
+--- a/src/core/dbus-socket.c
++++ b/src/core/dbus-socket.c
+@@ -54,6 +54,77 @@
+                 if (r < 0)
+                         return r;
+         }
++
++        return sd_bus_message_close_container(reply);
++}
++
++/* Report only the descriptors this unit currently holds. */
++static int property_get_live_listeners(
++                sd_bus *bus,
++                const char *path,
++                const char *interface,
++                const char *property,
++                sd_bus_message *reply,
++                void *userdata,
++                sd_bus_error *reterr_error) {
++
++        Socket *s = ASSERT_PTR(SOCKET(userdata));
++        int r;
++
++        if (sd_bus_is_server(bus) <= 0)
++                return sd_bus_error_set_const(reterr_error, SD_BUS_ERROR_ACCESS_DENIED,
++                                              "Live listener identities require the private manager connection.");
++
++        r = sd_bus_message_open_container(reply, SD_BUS_TYPE_STRUCT, "sa(ist)");
++        if (r < 0)
++                return r;
++
++        r = sd_bus_message_append(reply, "s", UNIT(s)->invocation_id_string);
++        if (r < 0)
++                return r;
++
++        r = sd_bus_message_open_container(reply, SD_BUS_TYPE_ARRAY, "(ist)");
++        if (r < 0)
++                return r;
++
++        if (IN_SET(s->state, SOCKET_LISTENING, SOCKET_DEFERRED, SOCKET_RUNNING)) {
++                LIST_FOREACH(port, p, s->ports) {
++                        if (p->type != SOCKET_SOCKET || p->fd < 0)
++                                continue;
++
++                        union sockaddr_union address;
++                        socklen_t length = sizeof(address);
++                        if (getsockname(p->fd, &address.sa, &length) < 0)
++                                return -errno;
++                        if (!IN_SET(address.sa.sa_family, AF_INET, AF_INET6))
++                                continue;
++
++                        int protocol;
++                        r = getsockopt_int(p->fd, SOL_SOCKET, SO_PROTOCOL, &protocol);
++                        if (r < 0)
++                                return r;
++                        if (!IN_SET(protocol, IPPROTO_TCP, IPPROTO_UDP))
++                                continue;
++
++                        _cleanup_free_ char *endpoint = NULL;
++                        r = sockaddr_pretty(&address.sa, length, false, true, &endpoint);
++                        if (r < 0)
++                                return r;
++
++                        uint64_t cookie;
++                        r = socket_get_cookie(p->fd, &cookie);
++                        if (r < 0)
++                                return r;
++
++                        r = sd_bus_message_append(reply, "(ist)", protocol, endpoint, cookie);
++                        if (r < 0)
++                                return r;
++                }
++        }
++
++        r = sd_bus_message_close_container(reply);
++        if (r < 0)
++                return r;
+ 
+         return sd_bus_message_close_container(reply);
+ }
+@@ -120,6 +191,7 @@
+         SD_BUS_PROPERTY("AcceptFileDescriptors", "b", bus_property_get_bool, offsetof(Socket, pass_rights), SD_BUS_VTABLE_PROPERTY_CONST),
+         SD_BUS_PROPERTY("Timestamping", "s", property_get_timestamping, offsetof(Socket, timestamping), SD_BUS_VTABLE_PROPERTY_CONST),
+         SD_BUS_PROPERTY("RemoveOnStop", "b", bus_property_get_bool, offsetof(Socket, remove_on_stop), SD_BUS_VTABLE_PROPERTY_CONST),
++        SD_BUS_PROPERTY("GTKSnitchLiveListeners", "(sa(ist))", property_get_live_listeners, 0, SD_BUS_VTABLE_HIDDEN),
+         SD_BUS_PROPERTY("Listen", "a(ss)", property_get_listen, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+         SD_BUS_PROPERTY("Symlinks", "as", NULL, offsetof(Socket, symlinks), SD_BUS_VTABLE_PROPERTY_CONST),
+         SD_BUS_PROPERTY("XAttrEntryPoint", "a(ss)", property_get_xattr, offsetof(Socket, xattr_entrypoint), SD_BUS_VTABLE_PROPERTY_CONST),

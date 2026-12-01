@@ -1,0 +1,21 @@
+[Desktop Entry]
+Name=GTKSnitch
+Comment=Monitor network connections on a live map
+Exec=gtksnitch
+Icon=io.github.gtksnitch.Monitor
+Terminal=false
+Type=Application
+Categories=GTK;Network;Monitor;
+Actions=ControlCenter;Map;Screensaver;
+
+[Desktop Action ControlCenter]
+Name=Control Center
+Exec=gtksnitch --control-center
+
+[Desktop Action Map]
+Name=Fullscreen Map
+Exec=gtksnitch --fullscreen
+
+[Desktop Action Screensaver]
+Name=Live Map Screensaver
+Exec=gtksnitch --screensaver

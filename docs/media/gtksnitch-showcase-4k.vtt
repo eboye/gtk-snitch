@@ -1,0 +1,243 @@
+WEBVTT
+
+NOTE English narration. Animated headings and feature callouts are part of the video.
+
+00:00:01.050 --> 00:00:07.594 line:83% position:5%,line-left size:33% align:start
+Your apps make connections all day. Look
+closer and each one can tell you where it
+
+00:00:07.594 --> 00:00:13.021 line:83% position:5%,line-left size:33% align:start
+went, what sent it, and what you can do
+about it. This is GTKSnitch.
+
+00:00:17.083 --> 00:00:22.869 line:81% position:5%,line-left size:31% align:start
+Watch traffic appear on a detailed atlas,
+or switch to a rotating globe. You can
+
+00:00:22.869 --> 00:00:28.654 line:81% position:5%,line-left size:31% align:start
+follow open connections, spot blocked
+attempts, and see how much data is moving.
+
+00:00:32.717 --> 00:00:38.918 line:74% position:50%,center size:66% align:center
+Start with the whole machine. Then pick an
+app or destination to see the underlying
+
+00:00:38.918 --> 00:00:44.448 line:74% position:50%,center size:66% align:center
+connections. A service and the network
+carrying it can show up separately.
+
+00:00:48.500 --> 00:00:54.178 line:81% position:70%,line-left size:26% align:start
+Follow the connection you care about.
+Search by an app or address, combine
+
+00:00:54.178 --> 00:00:58.551 line:81% position:70%,line-left size:26% align:start
+filters, or start from now to see only
+what happens next.
+
+00:01:02.617 --> 00:01:08.315 line:81% position:5%,line-left size:31% align:start
+If the network gets busy, drag across the
+traffic chart. Open a peak to see which
+
+00:01:08.315 --> 00:01:12.748 line:81% position:5%,line-left size:31% align:start
+apps contributed, then export that time
+range when you need it.
+
+00:01:16.800 --> 00:01:21.956 line:74% position:50%,center size:66% align:center
+The connection log adds context after the
+fact. Open an event to inspect the
+
+00:01:21.956 --> 00:01:27.451 line:74% position:50%,center size:66% align:center
+reported verdict and the details behind
+it, then jump straight back to its route.
+
+00:01:31.517 --> 00:01:37.804 line:81% position:70%,line-left size:26% align:start
+Trace the path hop by hop. Where location
+estimates are available, GTKSnitch plots
+
+00:01:37.804 --> 00:01:41.408 line:81% position:70%,line-left size:26% align:start
+those hops and lets you reopen the trace
+later.
+
+00:01:45.467 --> 00:01:51.265 line:34% position:7%,line-left size:78% align:start
+Some connections go through a VPN. Others
+go direct. When GTKSnitch sees a
+
+00:01:51.265 --> 00:01:56.358 line:34% position:7%,line-left size:78% align:start
+connection using a tunnel, it can draw the
+path through its exit.
+
+00:02:00.417 --> 00:02:06.387 line:81% position:5%,line-left size:31% align:start
+Look past the app name to the exact
+executable and its process tree. On a
+
+00:02:06.387 --> 00:02:12.930 line:81% position:5%,line-left size:31% align:start
+supported setup, the monitor can catch
+short lived traffic and track unconnected
+
+00:02:12.930 --> 00:02:13.748 line:81% position:5%,line-left size:31% align:start
+UDP peers.
+
+00:02:17.800 --> 00:02:22.850 line:81% position:70%,line-left size:26% align:start
+When you need packet level detail, capture
+the selected connection in both
+
+00:02:22.850 --> 00:02:27.491 line:81% position:70%,line-left size:26% align:start
+directions. Save the recording and open it
+in a tool like Wireshark.
+
+00:02:31.550 --> 00:02:37.170 line:81% position:5%,line-left size:31% align:start
+When a connection needs a decision, see
+which app is asking. You can allow or
+
+00:02:37.170 --> 00:02:43.081 line:81% position:5%,line-left size:31% align:start
+block a single request, or choose how long
+and how broadly the rule should apply.
+
+00:02:47.133 --> 00:02:51.559 line:81% position:70%,line-left size:26% align:start
+Prefer fewer interruptions? Silent modes
+can collect unfamiliar destinations in
+
+00:02:51.559 --> 00:02:54.304 line:81% position:70%,line-left size:26% align:start
+Needs Review, so you can decide on your
+own time.
+
+00:02:59.283 --> 00:03:04.186 line:81% position:5%,line-left size:31% align:start
+Recognize known ads and trackers as they
+appear. Choose which lists to use for
+
+00:03:04.186 --> 00:03:07.454 line:81% position:5%,line-left size:31% align:start
+labels and which ones should actively
+block traffic.
+
+00:03:12.367 --> 00:03:18.193 line:81% position:70%,line-left size:26% align:start
+A block can be too broad. Inspect the
+matching list entry, then make an
+
+00:03:18.193 --> 00:03:22.378 line:81% position:70%,line-left size:26% align:start
+exception for a hostname or an app if you
+trust it.
+
+00:03:26.433 --> 00:03:32.155 line:74% position:50%,center size:66% align:center
+Choose what a rule should match and how it
+should act. The available controls depend
+
+00:03:32.155 --> 00:03:35.084 line:74% position:50%,center size:66% align:center
+on the Linux firewall backend you're
+using.
+
+00:03:40.050 --> 00:03:45.855 line:81% position:5%,line-left size:31% align:start
+If several rules could apply, inspect
+which one took precedence and why. Then
+
+00:03:45.855 --> 00:03:50.981 line:81% position:5%,line-left size:31% align:start
+adjust the priority or add a note so the
+decision makes sense later.
+
+00:03:55.033 --> 00:04:00.867 line:81% position:70%,line-left size:26% align:start
+Clean up stale and redundant rules, and
+see what you removed in a simple history.
+
+00:04:00.867 --> 00:04:06.124 line:81% position:70%,line-left size:26% align:start
+Search the batches, select the rules you
+need, and restore them together.
+
+00:04:10.700 --> 00:04:16.447 line:81% position:5%,line-left size:31% align:start
+The network you're on can change your
+policy. Switch profiles yourself or assign
+
+00:04:16.447 --> 00:04:20.111 line:81% position:5%,line-left size:31% align:start
+them to known Wi-Fi, Ethernet, and VPN
+connections.
+
+00:04:24.317 --> 00:04:29.653 line:34% position:7%,line-left size:78% align:start
+Keep your rules portable. Export the ones
+you want to share, review updates to
+
+00:04:29.653 --> 00:04:34.168 line:34% position:7%,line-left size:78% align:start
+subscribed groups, or back up an entire
+set of rules and profiles.
+
+00:04:38.233 --> 00:04:43.904 line:81% position:70%,line-left size:26% align:start
+When a managed app updates, compare its
+approved hash with the running version.
+
+00:04:43.904 --> 00:04:49.790 line:81% position:70%,line-left size:26% align:start
+After you verify the update, approve the
+new hash and decide whether to revoke the
+
+00:04:49.790 --> 00:04:50.364 line:81% position:70%,line-left size:26% align:start
+old one.
+
+00:04:54.417 --> 00:04:59.991 line:81% position:5%,line-left size:31% align:start
+Encrypted DNS changes how your machine
+looks up names. Configure the resolver and
+
+00:04:59.991 --> 00:05:05.428 line:81% position:5%,line-left size:31% align:start
+fallback for a profile, with local domains
+routed separately where appropriate.
+
+00:05:09.483 --> 00:05:14.777 line:81% position:70%,line-left size:26% align:start
+See how the resolver is doing. Review
+performance and fallback activity, or turn
+
+00:05:14.777 --> 00:05:18.614 line:81% position:70%,line-left size:26% align:start
+on a temporary query view when you're
+diagnosing a lookup.
+
+00:05:22.667 --> 00:05:29.070 line:81% position:5%,line-left size:31% align:start
+Some services share a system D cgroup. On
+a supported host, the listener guard can
+
+00:05:29.070 --> 00:05:33.678 line:81% position:5%,line-left size:31% align:start
+verify a specific socket unit and block
+just that listener.
+
+00:05:37.733 --> 00:05:43.946 line:34% position:7%,line-left size:78% align:start
+The optional TLS relay checks the name a
+client sends on that exact TCP connection.
+
+00:05:43.946 --> 00:05:49.709 line:34% position:7%,line-left size:78% align:start
+It does the check before opening an
+upstream connection, even when OpenSnitch
+
+00:05:49.709 --> 00:05:52.104 line:34% position:7%,line-left size:78% align:start
+has already allowed the attempt.
+
+00:05:56.167 --> 00:06:01.666 line:34% position:7%,line-left size:78% align:start
+For a protected route, the verifier can
+also require measured proof of which
+
+00:06:01.666 --> 00:06:07.818 line:34% position:7%,line-left size:78% align:start
+sealed native program launched the helper.
+It ties that proof to the live connection.
+
+00:06:11.883 --> 00:06:17.330 line:81% position:70%,line-left size:26% align:start
+Use the Control Center for a quick look at
+traffic, blocks, and the active profile.
+
+00:06:17.330 --> 00:06:22.054 line:81% position:70%,line-left size:26% align:start
+Pin the controls you use and leave the
+full dashboard in the background.
+
+00:06:26.117 --> 00:06:32.064 line:74% position:50%,center size:66% align:center
+Make the workspace fit how you work.
+Resize the panels, switch themes, or let
+
+00:06:32.064 --> 00:06:34.768 line:74% position:50%,center size:66% align:center
+the map take over the whole screen.
+
+00:06:38.833 --> 00:06:44.263 line:81% position:5%,line-left size:31% align:start
+The setup wizard checks which tools are
+available and explains the choices. Start
+
+00:06:44.263 --> 00:06:48.284 line:81% position:5%,line-left size:31% align:start
+with monitoring and add the optional host
+features you need.
+
+00:06:52.350 --> 00:06:58.744 line:83% position:5%,line-left size:33% align:start
+See the traffic. Understand the
+connection. Set the rules. Explore
+
+00:06:58.744 --> 00:07:00.681 line:83% position:5%,line-left size:33% align:start
+GTKSnitch for Linux.
+

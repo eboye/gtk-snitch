@@ -1,0 +1,22 @@
+[Unit]
+Description=GTKSnitch UDP counters for UID %i
+Requires=gtksnitch-udp@%i.socket
+After=gtksnitch-udp@%i.socket
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/gtksnitch-udp-accounting.py %i
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_ADMIN CAP_BPF CAP_PERFMON
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF CAP_PERFMON
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes

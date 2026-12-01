@@ -1,0 +1,12 @@
+[Unit]
+Description=GTKSnitch UDP counters socket for UID %i
+
+[Socket]
+ListenStream=/run/gtksnitch-udp-%i.sock
+SocketUser=%i
+SocketMode=0600
+Backlog=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

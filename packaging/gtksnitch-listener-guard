@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -I
+from sys import path
+
+path.insert(0, '/usr/local/lib/gtksnitch-listener-guard')
+from gtksnitch.listener_guard import main
+
+raise SystemExit(main())

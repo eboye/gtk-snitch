@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+/.flatpak-builder/
+/.pytest_cache/
+/.ruff_cache/
+/.expect/
+/mcp-server.log

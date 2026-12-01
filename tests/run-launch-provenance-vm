@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 /path/to/x86_64/vmlinuz" >&2
+    exit 2
+fi
+kernel=$(realpath -- "$1")
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+workspace=$(mktemp -d)
+trap 'rm -rf -- "$workspace"' EXIT
+guest="$workspace/root"
+disk="$workspace/disk"
+mkdir -p "$guest/dev" "$guest/proc" "$guest/run" "$guest/sealed" "$guest/sys" "$disk"
+"$repo/packaging/build-launch-provenance" "$guest"
+"${CC:-cc}" -O2 -Wall -Wextra -Werror -pthread "$repo/tests/launch_provenance_guest.c" -o "$guest/init"
+
+# Keep the interpreter path from the host ELF and copy only its resolved libraries.
+ldd "$guest/gtksnitch-launch-provenance" "$guest/init" >"$workspace/libraries"
+awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// && $1 !~ /:$/ {print $1}' "$workspace/libraries" |
+    sort -u >"$workspace/library-paths"
+while IFS= read -r library; do
+    install -Dm755 "$library" "$guest$library"
+done <"$workspace/library-paths"
+
+for executable in launcher helper other unsealed unsealed-helper; do
+    cp "$guest/init" "$disk/$executable"
+    printf '\n%s fixture image\n' "$executable" >>"$disk/$executable"
+done
+ln "$disk/launcher" "$disk/replace-me"
+cp "$disk/unsealed" "$disk/replacement"
+printf '#!/sealed/helper\n' >"$disk/script"
+printf '#!/sealed/unavailable\n' >"$disk/bad-script"
+chmod 755 "$disk/script" "$disk/bad-script"
+truncate -s 32M "$workspace/verity.ext4"
+mke2fs -q -F -t ext4 -b 4096 -O verity -d "$disk" "$workspace/verity.ext4"
+(
+    cd "$guest"
+    find . -print0 >"$workspace/guest-files"
+    cpio --null --quiet --owner=0:0 -o -H newc <"$workspace/guest-files" >"$workspace/initramfs"
+)
+gzip -3 "$workspace/initramfs"
+if timeout 45s qemu-system-x86_64 -machine accel=kvm:tcg -m 512M -smp 2 -nodefaults \
+    -nic none -display none -serial stdio -monitor none -no-reboot -snapshot \
+    -drive "if=none,id=fixture,file=$workspace/verity.ext4,format=raw" \
+    -device virtio-blk-pci,drive=fixture -kernel "$kernel" -initrd "$workspace/initramfs.gz" \
+    -append 'console=ttyS0 rdinit=/init quiet panic=-1' >"$workspace/guest.log" 2>&1; then
+    tr -d '\r' <"$workspace/guest.log" >"$workspace/guest-output"
+else
+    cat "$workspace/guest.log"
+    exit 1
+fi
+cat "$workspace/guest-output"
+grep -Fxq 'PASS isolated launch provenance suite' "$workspace/guest-output"

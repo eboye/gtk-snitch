@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+if [ "$(id -u)" != 0 ]; then
+    printf '%s\n' 'Run the listener guard installer as root.' >&2
+    exit 1
+fi
+
+cd "$(dirname "$0")/.."
+guard_build="$(mktemp -d)"
+trap 'rm -rf -- "$guard_build"' EXIT
+/usr/bin/cc -O2 -Wall -Wextra -Werror packaging/listener-guard-link.c -o "$guard_build/listener-link"
+
+guard_python=/usr/local/lib/gtksnitch-listener-guard/gtksnitch
+install -d -m 0755 "$guard_python"
+install -m 0644 gtksnitch/*.py "$guard_python"
+install -D -m 0755 "$guard_build/listener-link" /usr/local/libexec/gtksnitch-listener-link
+install -D -m 0755 packaging/gtksnitch-listener-guard /usr/local/sbin/gtksnitch-listener-guard

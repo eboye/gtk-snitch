@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gtksnitch.Monitor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>GTKSnitch</name>
+  <summary>Monitor network connections on a live map</summary>
+  <description>
+    <p>Inspect Linux connections, see their destinations on an offline atlas, and filter them by process, endpoint, and socket state.</p>
+    <p>The native GTKSnitch helper provides host socket snapshots, route traces, and access to supported host firewalls.</p>
+  </description>
+  <launchable type="desktop-id">io.github.gtksnitch.Monitor.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

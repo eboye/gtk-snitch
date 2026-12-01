@@ -1,0 +1,120 @@
+{
+  "id": "io.github.gtksnitch.Monitor",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "command": "gtksnitch",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=pulseaudio",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--own-name=io.github.gtksnitch.Monitor.Demo",
+    "--talk-name=io.github.gtksnitch.Host",
+    "--talk-name=org.kde.StatusNotifierWatcher",
+    "--env=PYTHONPATH=/app/lib/gtksnitch"
+  ],
+  "modules": [
+    {
+      "name": "cryptography",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -d /app/lib/gtksnitch",
+        "python3 -m pip install --no-index --target=/app/lib/gtksnitch cryptography-*.whl cffi-*.whl pycparser-*.whl"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "only-arches": ["x86_64"],
+          "url": "https://files.pythonhosted.org/packages/1a/f1/b474e930c4d910328780e3940da76f5aa5cbc48ce1fc14e44d239d9ea9db/cryptography-50.0.2-cp311-abi3-manylinux_2_28_x86_64.whl",
+          "sha256": "4061c0079120205fb760c58acab6443e217307dcf05e3702cf970e0689972856"
+        },
+        {
+          "type": "file",
+          "only-arches": ["aarch64"],
+          "url": "https://files.pythonhosted.org/packages/38/6b/61a3f8d8c5e1e49a6cddccafc4015cc1c0021360ab0acb4080e7a423644a/cryptography-50.0.2-cp311-abi3-manylinux_2_28_aarch64.whl",
+          "sha256": "f9f6143a8c75945eb960d9eb98905a441394abfa24afaae239d514ffb2586480"
+        },
+        {
+          "type": "file",
+          "only-arches": ["x86_64"],
+          "url": "https://files.pythonhosted.org/packages/47/d9/d83e293854571c877a92da46fdec39158f8d7e68da75bf73581225d28e90/cffi-2.0.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "sha256": "afb8db5439b81cf9c9d0c80404b60c3cc9c3add93e114dcae767f1477cb53775"
+        },
+        {
+          "type": "file",
+          "only-arches": ["aarch64"],
+          "url": "https://files.pythonhosted.org/packages/d6/43/0e822876f87ea8a4ef95442c3d766a06a51fc5298823f884ef87aaad168c/cffi-2.0.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+          "sha256": "24b6f81f1983e6df8db3adc38562c83f7d4a0c36162885ec7f7b77c7dcbec97b"
+        },
+        {
+          "type": "file",
+          "url": "https://files.pythonhosted.org/packages/0c/c3/44f3fbbfa403ea2a7c779186dc20772604442dde72947e7d01069cbe98e3/pycparser-3.0-py3-none-any.whl",
+          "sha256": "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992"
+        }
+      ]
+    },
+    {
+      "name": "numpy",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -d /app/lib/gtksnitch",
+        "python3 -m pip install --no-deps --no-index --target=/app/lib/gtksnitch numpy-*.whl"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "only-arches": ["x86_64"],
+          "url": "https://files.pythonhosted.org/packages/a4/1f/fcdce1061fba2bfb2e9bfda01fbd8132d5f7522a4f7c8e2b2f629d54ee38/numpy-2.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+          "sha256": "c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe"
+        },
+        {
+          "type": "file",
+          "only-arches": ["aarch64"],
+          "url": "https://files.pythonhosted.org/packages/26/5b/5cd4b88a64bb57ca6d3bd6a9e057db445544a2179a2ebf985660e0454648/numpy-2.5.5-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+          "sha256": "cc6eb7502facce90349b4097a26821af224aaa0ab36e78304711cdb544352882"
+        }
+      ]
+    },
+    {
+      "name": "maxminddb",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -d /app/lib/gtksnitch",
+        "python3 -m pip install --no-build-isolation --no-deps --no-index --target=/app/lib/gtksnitch ."
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://files.pythonhosted.org/packages/b2/6e/6adbb0b2280a853e8b3344737fea5167e8a2a2ff67168555589b7278e2e8/maxminddb-3.0.0.tar.gz",
+          "sha256": "9792b19625945dff146e2e3187f9e470b82330a912f7cea5581b8bd5af30da8b"
+        }
+      ]
+    },
+    {
+      "name": "gtksnitch",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -d /app/lib/gtksnitch/tools",
+        "cp -R gtksnitch /app/lib/gtksnitch/",
+        "install -m644 install_geoip.py /app/lib/gtksnitch/tools/install_geoip.py",
+        "install -Dm755 gtksnitch-launch /app/bin/gtksnitch",
+        "install -Dm644 io.github.gtksnitch.Monitor.desktop /app/share/applications/io.github.gtksnitch.Monitor.desktop",
+        "install -Dm644 io.github.gtksnitch.Monitor.service /app/share/dbus-1/services/io.github.gtksnitch.Monitor.service",
+        "install -Dm644 io.github.gtksnitch.Monitor.metainfo.xml /app/share/metainfo/io.github.gtksnitch.Monitor.metainfo.xml",
+        "install -Dm644 io.github.gtksnitch.Monitor.svg /app/share/icons/hicolor/scalable/apps/io.github.gtksnitch.Monitor.svg"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../gtksnitch", "dest": "gtksnitch", "skip": ["__pycache__"] },
+        { "type": "file", "path": "../tools/install_geoip.py" },
+        { "type": "file", "path": "gtksnitch-launch" },
+        { "type": "file", "path": "io.github.gtksnitch.Monitor.desktop" },
+        { "type": "file", "path": "io.github.gtksnitch.Monitor.service" },
+        { "type": "file", "path": "io.github.gtksnitch.Monitor.metainfo.xml" },
+        { "type": "file", "path": "io.github.gtksnitch.Monitor.svg" }
+      ]
+    }
+  ]
+}

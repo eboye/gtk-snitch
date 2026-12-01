@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+    echo "Usage: $0 existing-output-directory" >&2
+    exit 2
+fi
+
+output=$(CDPATH='' cd -- "$1" && pwd)
+packaging=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+build=$(mktemp -d "$output/.launch-provenance.XXXXXX")
+trap 'rm -rf -- "$build"' EXIT
+
+host_include=$("${CC:-cc}" -print-multiarch 2>/dev/null || :)
+set --
+if [ -n "$host_include" ] && [ -d "/usr/include/$host_include" ]; then
+    set -- -isystem "/usr/include/$host_include"
+fi
+"${CLANG:-clang}" -O2 -g -Wall -Wextra -Werror -target bpf "$@" \
+    -c "$packaging/launch-provenance.bpf.c" -o "$build/launch-provenance.bpf.o"
+
+bpf_flags=$(pkg-config --cflags --libs libbpf)
+# pkg-config emits separate compiler and linker arguments.
+# shellcheck disable=SC2086
+"${CC:-cc}" -O2 -Wall -Wextra -Werror -I"$packaging" \
+    "$packaging/../gtksnitch/launch_provenance.c" $bpf_flags -o "$build/gtksnitch-launch-provenance"
+mv -- "$build/launch-provenance.bpf.o" "$build/gtksnitch-launch-provenance" "$output"

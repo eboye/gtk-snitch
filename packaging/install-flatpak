@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")"
+app_id=io.github.gtksnitch.Monitor
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/gtksnitch/flatpak"
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+mkdir -p "$cache_dir"
+
+flatpak-builder --user --install --install-deps-from=flathub --force-clean \
+    --state-dir="$cache_dir/state" --repo="$cache_dir/repo" \
+    "$cache_dir/build" "$app_id.json"
+flatpak build-bundle "$cache_dir/repo" "$cache_dir/GTKSnitch.flatpak" "$app_id"
+./install-host-helper
+
+# Reuse offline databases without replacing previous Flatpak copies.
+for database in dbip-city-lite.mmdb dbip-asn-lite.mmdb; do
+    if [ ! -f "$data_dir/gtksnitch/$database" ]; then
+        continue
+    fi
+    app_geo_dir="$HOME/.var/app/$app_id/data/gtksnitch"
+    install -d "$app_geo_dir"
+    if [ ! -e "$app_geo_dir/$database" ]; then
+        cp -p -- "$data_dir/gtksnitch/$database" "$app_geo_dir/"
+    fi
+done
+printf 'Installed %s\nBundle: %s\n' "$app_id" "$cache_dir/GTKSnitch.flatpak"

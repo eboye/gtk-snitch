@@ -1,0 +1,17 @@
+[Unit]
+Description=GTKSnitch verified outbound TLS relay
+Requires=gtksnitch-tls-gate.service
+After=gtksnitch-tls-gate.service network.target
+RequiresMountsFor=/sys/fs/bpf
+
+[Service]
+Type=notify
+ExecStart=/usr/local/libexec/gtksnitch-tls/gtksnitch-tls run
+Restart=on-failure
+RestartSec=1
+KillMode=mixed
+TimeoutStartSec=60
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
