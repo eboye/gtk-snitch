@@ -6,6 +6,19 @@
 
 For distro packages, AppImage, or a standalone Flatpak, see the [Linux packages guide](packaging.md).
 
+On Ubuntu 24.04, use the release Flatpak to get the required GTK and libadwaita versions. After installing it, run `flatpak run io.github.gtksnitch.Monitor --demo` to try sample traffic without setting up the host helper. [Flatpak setup on Ubuntu](https://flathub.org/en/setup/Ubuntu) · [Download GTKSnitch](https://github.com/eboye/gtk-snitch/releases/latest)
+
+For a source checkout, install Python 3, PyGObject with its Cairo bindings, Pycairo, NumPy, GTK 4.16 or later, libadwaita 1.7 or later, and librsvg with its GObject introspection bindings. Live monitoring also uses `ss` from iproute2. On Arch Linux the packages are `python-gobject`, `python-cairo`, `python-numpy`, `gtk4`, `libadwaita`, `librsvg`, and `iproute2`. The NumPy package is `python3-numpy` on Debian, Ubuntu, and Fedora.
+
+After installing the system GTK and Cairo bindings, run these commands from the checkout to install the Python requirements into a virtual environment.
+
+```sh
+/usr/bin/python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+Install your distribution's Python venv package if the first command reports that venv or ensurepip is unavailable. `./run` uses the interpreter set by `GTK_SNITCH_PYTHON` when supplied, otherwise `.venv/bin/python` when present, then `/usr/bin/python3`. Install NumPy into the interpreter that `./run` uses.
+
 ```sh
 ./run
 ```
@@ -13,8 +26,6 @@ For distro packages, AppImage, or a standalone Flatpak, see the [Linux packages 
 Run `./run --demo` to show the original fictional connections from Belgrade.
 
 Use `./run --fullscreen` for the live map without toolbars or panels. Use `./run --screensaver` for the same view with the pointer hidden and a request to keep the display awake while fullscreen. The desktop may delay automatic locking while this mode is active. **Escape** or **F11** returns to the regular view. You can also press **F11** or use the fullscreen button on the map to enter fullscreen from the app. [GTK idle inhibition](https://docs.gtk.org/gtk4/flags.ApplicationInhibitFlags.html)
-
-Requires Python 3 with PyGObject, Pycairo, and NumPy, GTK 4.16 or later, libadwaita 1.7 or later, librsvg with its GObject introspection bindings, and iproute2 for `ss`. On Arch Linux the packages are `python-gobject`, `python-cairo`, `python-numpy`, `gtk4`, `libadwaita`, `librsvg`, and `iproute2`. The launcher uses `.venv/bin/python` when present, then the system Python. Set `GTK_SNITCH_PYTHON` to use another interpreter with the same bindings.
 
 The live map centers on the device until you choose a view by panning, zooming, or using a map control. GTKSnitch restores that chosen center and zoom when you reopen the regular window. Map-only fullscreen still centers on the device. GTKSnitch requests a fresh, city-level origin from the desktop Location portal. On Arch Linux, the optional packages for this are `libportal` and `libportal-gtk4`. If the portal cannot supply a location, GTKSnitch asks ipify for the public IP of your connection and looks it up in the offline GeoIP database. An IP estimate can reflect a VPN or your ISP's network. The map labels the source and uses a schematic device marker while a fix is pending or unavailable. [Desktop Location portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Location.html) · [ipify](https://www.ipify.org/)
 

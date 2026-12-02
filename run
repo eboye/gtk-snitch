@@ -1,10 +1,46 @@
 #!/bin/sh
 set -eu
 cd -- "$(dirname -- "$0")"
-if [ -n "${GTK_SNITCH_PYTHON:-}" ]; then
-    exec "$GTK_SNITCH_PYTHON" -m gtksnitch "$@"
+gtks_python=${GTK_SNITCH_PYTHON:-/usr/bin/python3}
+if [ -z "${GTK_SNITCH_PYTHON:-}" ] && [ -x .venv/bin/python ]; then
+    gtks_python=.venv/bin/python
 fi
-if [ -x .venv/bin/python ]; then
-    exec .venv/bin/python -m gtksnitch "$@"
-fi
-exec /usr/bin/python3 -m gtksnitch "$@"
+
+"$gtks_python" - <<'PY'
+from importlib.util import find_spec
+from sys import executable
+
+
+def setup_error(message):
+    raise SystemExit(f'{message}\nSee https://github.com/eboye/gtk-snitch/blob/main/docs/user-guide.md#run')
+
+
+required = {'gi': 'PyGObject (gi)', 'cairo': 'Pycairo (cairo)', 'numpy': 'NumPy (numpy)'}
+missing = [label for module, label in required.items() if find_spec(module) is None]
+if missing:
+    setup_error(
+        f"GTKSnitch requires {', '.join(missing)}. Missing from {executable}.\n"
+        'Install the missing dependencies for that interpreter or set up the project .venv.'
+    )
+
+import gi
+
+try:
+    gi.require_version('Gtk', '4.0')
+    gi.require_version('Adw', '1')
+except ValueError as error:
+    setup_error(f'GTKSnitch could not load the GTK or libadwaita bindings for {executable}.\n{error}')
+
+from gi.repository import Adw, Gtk
+
+gtk_version = Gtk.get_major_version(), Gtk.get_minor_version()
+adw_version = Adw.get_major_version(), Adw.get_minor_version()
+if gtk_version < (4, 16) or adw_version < (1, 7):
+    setup_error(
+        f'GTKSnitch requires GTK 4.16 and libadwaita 1.7 or newer. '
+        f'Found GTK {gtk_version[0]}.{gtk_version[1]} and libadwaita {adw_version[0]}.{adw_version[1]}.\n'
+        'Use the Flatpak on systems with older libraries, such as Ubuntu 24.04.'
+    )
+PY
+
+exec "$gtks_python" -m gtksnitch "$@"

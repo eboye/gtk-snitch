@@ -19,17 +19,15 @@ https://github.com/user-attachments/assets/d7f5c0b7-c2b5-4bfd-8f2d-47bfe6cb4e92
 
 ## Installation
 
-Download a Debian/Ubuntu package, Fedora or openSUSE RPM, Arch package, Flatpak, or AppImage from the [latest release](https://github.com/eboye/gtk-snitch/releases/latest). See the [Linux packages guide](docs/packaging.md) for distro requirements, installation, and build commands.
+Download a Debian/Ubuntu package, Fedora or openSUSE RPM, Arch package, Flatpak, or AppImage from the [latest release](https://github.com/eboye/gtk-snitch/releases/latest). Use the Flatpak on Ubuntu 24.04. See the [Linux packages guide](docs/packaging.md) for distro requirements, installation, and build commands.
 
-Clone the repository and run the demo with sample connections.
+To run the demo from source, install the GTK and Python dependencies first. The [source setup guide](docs/user-guide.md#run) covers NumPy package names and virtual environment setup. Then clone the repository and start the demo with sample connections.
 
 ```sh
 git clone https://github.com/eboye/gtk-snitch.git
 cd gtk-snitch
 ./run --demo
 ```
-
-The native launcher needs Python 3, PyGObject, Pycairo, NumPy, GTK 4.16 or later, libadwaita 1.7 or later, and librsvg with its introspection bindings. Live socket monitoring also uses the `ss` command from iproute2. See the [native setup guide](docs/user-guide.md#run) for package names and optional dependencies.
 
 ### Build and install the Flatpak
 

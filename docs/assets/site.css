@@ -187,6 +187,8 @@ h3 { font-size: 1.18rem; letter-spacing: -.021em; }
 .package-list a { display: inline-block; padding-block: .38rem; }
 .code-header { padding: .7rem 1.15rem; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
 .code-header h3 { font-size: 1rem; }
+.install .demo-setup { margin: .85rem 1.15rem 0; }
+.demo-setup a { color: var(--accent); }
 .copy { border: 1px solid #63808c; border-radius: .4rem; background: #142c37; color: #ebf8f7; font-size: .875rem; font-weight: 620; padding: .4rem .65rem; min-height: 2.25rem; }
 .copy:hover { background: #244953; }
 pre { margin: 0; padding: 1.18rem 1.15rem .6rem; overflow-wrap: anywhere; white-space: pre-wrap; font: .92rem/1.8 ui-monospace, monospace; color: var(--accent); }
