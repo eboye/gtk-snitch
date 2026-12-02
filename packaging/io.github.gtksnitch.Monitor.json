@@ -79,6 +79,32 @@
       ]
     },
     {
+      "name": "vulkan-python",
+      "buildsystem": "simple",
+      "build-commands": [
+        "python3 -m pip install --no-deps --no-index --target=/app/lib/gtksnitch wgpu-*.whl rendercanvas-*.whl"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "only-arches": ["x86_64"],
+          "url": "https://files.pythonhosted.org/packages/2b/c6/67fcf94c78fd6006529887b43ca99e6ecbdbfb6df100cd4d85b4627402ac/wgpu-0.33.0-py3-none-manylinux_2_28_x86_64.whl",
+          "sha256": "5e13ce9f94350f7c70de9edb0fd2843dd38f474fac5aaaca01611ef6dc011c96"
+        },
+        {
+          "type": "file",
+          "only-arches": ["aarch64"],
+          "url": "https://files.pythonhosted.org/packages/a6/8a/d1d157f9d7a850c7490c70e7f750214f8725a171f766dc34470f7a616a22/wgpu-0.33.0-py3-none-manylinux_2_28_aarch64.whl",
+          "sha256": "2283de06150cb8a76d60e5dcbf4646fddc4d8b13dc38de3369fb04b8009ce787"
+        },
+        {
+          "type": "file",
+          "url": "https://files.pythonhosted.org/packages/b7/c9/809e3c95a16597395a32e3efad3221d77fa36106473b290a95aa1f0306d1/rendercanvas-3.0.1-py3-none-any.whl",
+          "sha256": "b574258ebe54e120304ba20702fee6d825a9ad701afa0c247b367d988d8cb40b"
+        }
+      ]
+    },
+    {
       "name": "maxminddb",
       "buildsystem": "simple",
       "build-commands": [

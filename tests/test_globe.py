@@ -1,14 +1,32 @@
 import math
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
 
 import cairo
 
 from gtksnitch.atlas import GLOBE_ROTATION_DEGREES_PER_SECOND, Atlas
+from gtksnitch.cartography import DARK, LIGHT, label_texture
 from gtksnitch.globe import GlobeMap, GlobeProjection, raised_route, vector
 
 
 class GlobeTests(TestCase):
+    def test_geographic_label_texture_is_reused_at_the_same_theme_and_scale(self):
+        texture, *metrics = label_texture('Belgrade', 9, False, DARK, 1)
+        self.assertIs(label_texture('Belgrade', 9, False, DARK, 1)[0], texture)
+        self.assertIsNot(label_texture('Belgrade', 9, False, LIGHT, 1)[0], texture)
+        doubled, *doubled_metrics = label_texture('Belgrade', 9, False, DARK, 2)
+        self.assertEqual(doubled_metrics, metrics)
+        self.assertEqual(doubled.get_width(), 2 * texture.get_width())
+        self.assertEqual(doubled.get_height(), 2 * texture.get_height())
+
+    def test_unavailable_vulkan_is_tried_once_before_falling_back(self):
+        atlas = SimpleNamespace(try_vulkan_globe=True, vulkan_globe=None, get_realized=lambda: True)
+        with patch('gtksnitch.atlas.VulkanGlobe', side_effect=RuntimeError('No Vulkan device')) as create:
+            self.assertFalse(Atlas.draw_vulkan_globe(atlas, None, None, 800, 600, moving=True))
+            self.assertFalse(Atlas.draw_vulkan_globe(atlas, None, None, 800, 600, moving=False))
+            create.assert_called_once_with()
+
     def test_auto_rotation_advances_on_each_sixty_hertz_frame(self):
         snapshots = []
         atlas = SimpleNamespace(globe_rotation_time=None, center_lon=0)

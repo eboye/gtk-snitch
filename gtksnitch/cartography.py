@@ -1,16 +1,20 @@
 from dataclasses import dataclass
 from collections import defaultdict
+from functools import lru_cache
 import gzip
 import json
 import math
 from pathlib import Path
+import sys
 
 import cairo
 import gi
 
 gi.require_version('Rsvg', '2.0')
 gi.require_version('PangoCairo', '1.0')
-from gi.repository import Pango, PangoCairo, Rsvg
+gi.require_version('Gdk', '4.0')
+gi.require_version('Graphene', '1.0')
+from gi.repository import Gdk, GLib, Graphene, Pango, PangoCairo, Rsvg
 
 from .map_detail import MapDetail
 
@@ -51,6 +55,45 @@ def overlaps(bounds, occupied):
     left, top, right, bottom = bounds
     return any(left < x2 and right > x1 and top < y2 and bottom > y1
                for x1, y1, x2, y2 in occupied)
+
+
+def surface_texture(surface):
+    surface.flush()
+    pixel_format = (Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED if sys.byteorder == 'little'
+                    else Gdk.MemoryFormat.A8R8G8B8_PREMULTIPLIED)
+    return Gdk.MemoryTexture.new(surface.get_width(), surface.get_height(), pixel_format,
+                                 GLib.Bytes.new(surface.get_data()), surface.get_stride())
+
+
+def paint_label(cr, text, palette, country):
+    PangoCairo.layout_path(cr, text)
+    cr.set_line_width(1.5 if country else 1.0)
+    cr.set_source_rgba(*palette.paper, 0.65 if country else 0.5)
+    cr.stroke_preserve()
+    cr.set_source_rgba(*(palette.country if country else palette.ink), 0.78 if country else 0.65)
+    cr.fill()
+
+
+@lru_cache(maxsize=1024)
+def label_texture(name, font_size, country, palette, scale):
+    # Geographic names keep the same glyphs as the globe rotates. Only their screen
+    # positions and collision bounds change, so GTK can reuse each small texture.
+    text = PangoCairo.create_layout(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)))
+    font = Pango.FontDescription.from_string('Sans')
+    font.set_absolute_size(font_size * Pango.SCALE)
+    font.set_weight(Pango.Weight.SEMIBOLD if country else Pango.Weight.NORMAL)
+    text.set_font_description(font)
+    text.set_text(name, -1)
+    ink, logical = text.get_pixel_extents()
+    padding = 2
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, (ink.width + 2 * padding) * scale,
+                                 (ink.height + 2 * padding) * scale)
+    cr = cairo.Context(surface)
+    cr.scale(scale, scale)
+    cr.move_to(padding - ink.x, padding - ink.y)
+    paint_label(cr, text, palette, country)
+    baseline = text.get_baseline() / Pango.SCALE
+    return surface_texture(surface), logical.width, ink.x - padding, ink.y - padding - baseline
 
 
 class Basemap:
@@ -163,7 +206,7 @@ class Basemap:
             cr.set_source_rgba(*color, 0.87 if major else 0.68)
             cr.stroke()
 
-    def draw_labels(self, cr, project, nearest, width, height, zoom, occupied):
+    def draw_labels(self, cr, project, nearest, width, height, zoom, occupied, *, texture_nodes=None, scale=1):
         cr.set_dash([])
         country_rank = 2 if zoom < 2 else 4 if zoom < 4 else 7
         city_rank = 1 if zoom < 2 else 5 if zoom < 4 else 10
@@ -176,35 +219,38 @@ class Basemap:
             cities = [(name, lon, lat) for rank, name, lon, lat in self.features['cities']
                       if rank <= city_rank]
 
-        text = PangoCairo.create_layout(cr)
-        font = Pango.FontDescription.from_string('Sans')
+        if texture_nodes is None:
+            text = PangoCairo.create_layout(cr)
+            font = Pango.FontDescription.from_string('Sans')
         for country, places in ((True, countries), (False, cities)):
             font_size = (9 if zoom < 2 else 10.5) if country else (9 if zoom < 4 else 10)
-            font.set_absolute_size(font_size * Pango.SCALE)
-            font.set_weight(Pango.Weight.SEMIBOLD if country else Pango.Weight.NORMAL)
-            text.set_font_description(font)
+            if texture_nodes is None:
+                font.set_absolute_size(font_size * Pango.SCALE)
+                font.set_weight(Pango.Weight.SEMIBOLD if country else Pango.Weight.NORMAL)
+                text.set_font_description(font)
             for name, lon, lat in places:
                 x, y = project(nearest(lon), lat)
                 if not (12 <= x <= width - 12 and 13 <= y <= height - 13):
                     continue
                 name = name.upper() if country else name
-                text.set_text(name, -1)
-                text_width, _ = text.get_pixel_size()
+                if texture_nodes is None:
+                    text.set_text(name, -1)
+                    text_width, _ = text.get_pixel_size()
+                else:
+                    texture, text_width, inset_x, inset_y = label_texture(name, font_size, country, self.palette, scale)
                 left = x - text_width / 2 if country else x + 4
                 bounds = (left - 5, y - 9, left + text_width + 5, y + 8)
                 if bounds[0] < 0 or bounds[2] > width or overlaps(bounds, occupied):
                     continue
                 occupied.append(bounds)
-                cr.move_to(left, y + 3 - text.get_baseline() / Pango.SCALE)
-                PangoCairo.layout_path(cr, text)
-                cr.set_line_width(1.5 if country else 1.0)
-                cr.set_source_rgba(*self.palette.paper, 0.65 if country else 0.5)
-                cr.stroke_preserve()
-                if country:
-                    cr.set_source_rgba(*self.palette.country, 0.78)
+                if texture_nodes is None:
+                    cr.move_to(left, y + 3 - text.get_baseline() / Pango.SCALE)
+                    paint_label(cr, text, self.palette, country)
                 else:
-                    cr.set_source_rgba(*self.palette.ink, 0.65)
-                cr.fill()
+                    rect = Graphene.Rect().init(left + inset_x, y + 3 + inset_y,
+                                                texture.get_width() / scale, texture.get_height() / scale)
+                    texture_nodes.append((texture, rect))
                 if not country:
+                    cr.set_source_rgba(*self.palette.ink, 0.65)
                     cr.arc(x, y, 1.2, 0, math.tau)
                     cr.fill()

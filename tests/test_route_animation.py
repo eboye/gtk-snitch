@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
+import cairo
 import gi
 
 gi.require_version('Gtk', '4.0')
@@ -10,10 +11,30 @@ gi.require_version('Gtk', '4.0')
 from gtksnitch.live import parse_sockets
 from gtksnitch.atlas import Atlas, DestinationPin, longitude_extent
 from gtksnitch.connections import Place
-from gtksnitch.route_animation import ACTIVITY_WINDOW_US, RoutePath, is_open, track_activity
+from gtksnitch.route_animation import (
+    ACTIVITY_WINDOW_US, GlobeRoutePath, RoutePath, draw_globe_stripes, is_open, stripe_phases, track_activity,
+)
 
 
 class RouteAnimationTest(TestCase):
+    def test_fullscreen_stripes_move_without_leaving_the_route(self):
+        route = GlobeRoutePath(((5, 10), (110, 10)), 2_000_000, 0, selected=False, dimmed=False)
+        frames = []
+        for timestamp in (0, 500_000):
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 116, 20)
+            cr = cairo.Context(surface)
+            cr.move_to(*route.points[0])
+            cr.line_to(*route.points[1])
+            draw_globe_stripes(cr, route, (1, 1, 1), timestamp)
+            self.assertFalse(cr.has_current_point())
+            surface.flush()
+            stride = surface.get_stride()
+            self.assertFalse(any(surface.get_data()[:8 * stride]))
+            frames.append(bytes(surface.get_data()[9 * stride:11 * stride]))
+        self.assertTrue(all(any(frame) for frame in frames))
+        self.assertNotEqual(*frames)
+        self.assertEqual(list(stripe_phases(route, 2_000_000, 2)), [(64, False)])
+
     def test_tracks_observed_directions_and_drops_closed_routes(self):
         row, = parse_sockets(
             'tcp ESTAB 0 0 192.168.1.2:5000 1.1.1.1:443 bytes_sent:21 bytes_received:35'

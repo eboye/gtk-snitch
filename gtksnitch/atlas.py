@@ -1,7 +1,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
+import logging
 import math
-import sys
 
 import cairo
 import gi
@@ -13,14 +13,16 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('PangoCairo', '1.0')
 from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gtk, Pango, PangoCairo
 
-from .cartography import Basemap, DARK, LIGHT, overlaps
+from .cartography import Basemap, DARK, LIGHT, overlaps, surface_texture
 from .connections import Connection
 from .firewall_activity import connection_status
 from .globe import GLOBE_MAX_ZOOM, GlobeMap, GlobeProjection, coordinates, midpoint, raised_route, vector
+from .globe_vulkan import VULKAN_ERRORS, VulkanGlobe
 from .icon_ui import with_logo
 from .organization_logos import connection_destination_logo, organization_logo
 from .route_animation import (
-    UNFOCUSED_OPACITY, GlobeRoutePath, RouteAnimation, RoutePath, is_open, motion_enabled, route_lift, route_top,
+    UNFOCUSED_OPACITY, GlobeRoutePath, RouteAnimation, RoutePath, draw_globe_stripes,
+    is_open, motion_enabled, route_lift, route_top,
     track_activity,
 )
 
@@ -31,6 +33,8 @@ MIN_MANUAL_ZOOM = .65
 ROUTE_FOCUS_MS = 450
 ROUTE_HIT_RADIUS = 7
 GLOBE_ROTATION_DEGREES_PER_SECOND = 6
+GLOBE_MOTION_PIXELS = 1152
+FULLSCREEN_GLOBE_MOTION_PIXELS = 896
 MAP_TOOLTIP = 'Drag to pan. Scroll to zoom. Click a route to select it or a pin to filter by location.'
 
 
@@ -125,6 +129,8 @@ class Atlas(Gtk.Widget):
         self.origin = None
         self.globe = False
         self.globe_map = GlobeMap()
+        self.vulkan_globe = None
+        self.try_vulkan_globe = True
         self.globe_rotation_tick = None
         self.globe_rotation_time = None
         self.fit_mode = None
@@ -480,11 +486,7 @@ class Atlas(Gtk.Widget):
     def render_basemap(self, width, height, project, scale, zoom):
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
         self.basemap.draw(cairo.Context(surface), project, width, height, scale, zoom)
-        surface.flush()
-        pixel_format = (Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED if sys.byteorder == 'little'
-                        else Gdk.MemoryFormat.A8R8G8B8_PREMULTIPLIED)
-        return Gdk.MemoryTexture.new(width, height, pixel_format,
-                                     GLib.Bytes.new(surface.get_data()), surface.get_stride())
+        return surface_texture(surface)
 
     def prepare_transition_backdrop(self, width, height):
         (start_lon, start_lat, start_zoom), (end_lon, end_lat, end_zoom) = self.view_transition
@@ -769,6 +771,22 @@ class Atlas(Gtk.Widget):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         connection_menu(self, row, x, y)
 
+    def draw_vulkan_globe(self, snapshot, globe, width, height, moving):
+        if not self.try_vulkan_globe or not self.get_realized():
+            return False
+        try:
+            if self.vulkan_globe is None:
+                self.vulkan_globe = VulkanGlobe()
+            motion_limit = FULLSCREEN_GLOBE_MOTION_PIXELS if self.map_only else GLOBE_MOTION_PIXELS
+            self.vulkan_globe.draw(snapshot, self.globe_map, self.basemap, globe, width, height,
+                                   self.get_scale_factor(), motion_limit=motion_limit if moving else None)
+        except VULKAN_ERRORS as error:
+            logging.getLogger(__name__).debug('Using CPU globe renderer: %s', error)
+            self.try_vulkan_globe = False
+            self.vulkan_globe = None
+            return False
+        return True
+
     def do_snapshot(self, snapshot):
         width, height = self.get_width(), self.get_height()
         if self.fit_mode and (width, height) != self.fit_size and width > 0 and height > 0:
@@ -801,12 +819,21 @@ class Atlas(Gtk.Widget):
             return center + (lon - center + 180) % 360 - 180
 
         bounds = Graphene.Rect().init(0, 0, width, height)
+        gpu_drawn = False
+        routes_surface = None
+        fullscreen_rotation = self.map_only and self.globe_rotating
         if globe is not None:
             label_zoom = min(4, self.zoom)
-            cr = snapshot.append_cairo(bounds)
-            self.globe_map.draw(cr, self.basemap, globe, width, height, scale_factor=self.get_scale_factor(),
-                                moving=self.globe_rotating or self.drag_center is not None
-                                or self.view_transition is not None)
+            moving = self.globe_rotating or self.drag_center is not None or self.view_transition is not None
+            gpu_drawn = self.draw_vulkan_globe(snapshot, globe, width, height, moving)
+            if gpu_drawn and fullscreen_rotation:
+                routes_surface = cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, (0, 0, width, height))
+                cr = cairo.Context(routes_surface)
+            else:
+                cr = snapshot.append_cairo(bounds)
+            if not gpu_drawn:
+                self.globe_map.draw(cr, self.basemap, globe, width, height, scale_factor=self.get_scale_factor(),
+                                    moving=moving)
         elif self.view_transition is not None:
             label_zoom = self.draw_transition_backdrop(snapshot, width, height, scale)
         else:
@@ -828,6 +855,9 @@ class Atlas(Gtk.Widget):
         destination_groups = sorted(destinations.values(), key=len, reverse=True)
 
         pulse_routes = []
+        inline_pulses = (GLib.get_monotonic_time()
+                         if gpu_drawn and fullscreen_rotation and motion_enabled(self.get_settings())
+                         else None)
         self.route_targets.clear()
         home_lon = nearest(self.origin.lon, self.center_lon) if self.origin else None
         device_point = (min(96, width * .13), height * .72)
@@ -865,7 +895,8 @@ class Atlas(Gtk.Widget):
                     exits[exit_place] = 1
             self.draw_route(cr, route_rows, legs, home_lon, device_point, project, nearest, pulse_routes,
                             selected=selected, dimmed=focused_group is not None and not selected,
-                            hovered=route_rows[0].key == hovered, globe=globe, tunnel=tunnel, draw_tunnel=draw_tunnel)
+                            hovered=route_rows[0].key == hovered, globe=globe, tunnel=tunnel, draw_tunnel=draw_tunnel,
+                            inline_pulses=inline_pulses)
 
         self.points = []
         compact = width <= COMPACT_MAP_WIDTH
@@ -970,13 +1001,24 @@ class Atlas(Gtk.Widget):
             self.points.append(DestinationPin(x, y, bounds, row, locations, bool(routes)))
 
         self.animation.set_routes(pulse_routes, width, height, tuple(occupied), palette)
+        labels = [] if gpu_drawn else None
         self.basemap.draw_labels(
             cr, project, lambda lon: nearest(lon, self.center_lon), width, height, label_zoom, occupied,
+            texture_nodes=labels, scale=self.get_scale_factor(),
         )
+        if routes_surface is not None:
+            x, y, ink_width, ink_height = routes_surface.ink_extents()
+            if ink_width > 0 and ink_height > 0:
+                ctx = snapshot.append_cairo(Graphene.Rect().init(x, y, ink_width, ink_height))
+                ctx.set_source_surface(routes_surface)
+                ctx.paint()
+        if labels is not None:
+            for texture, rectangle in labels:
+                snapshot.append_texture(texture, rectangle)
         self.update_hover(defer_redraw=True)
 
     def draw_route(self, cr, group, legs, home_lon, device_point, project, nearest, pulses, *,
-                   selected, dimmed, hovered, globe, tunnel=False, draw_tunnel=True):
+                   selected, dimmed, hovered, globe, tunnel=False, draw_tunnel=True, inline_pulses=None):
         color, denied = self.route_style(group)
         confirmed = group[0].observed_blocked
         opacity = UNFOCUSED_OPACITY if dimmed and not hovered else 1
@@ -986,9 +1028,9 @@ class Atlas(Gtk.Widget):
         up_until = max(up for up, _ in activity)
         down_until = max(down for _, down in activity)
 
-        def stroke(gap, vpn_leg):
+        def stroke(gap, vpn_leg, *, preserve=False):
             self.stroke_route(cr, self.route_palette.vpn if vpn_leg else color, denied, confirmed, gap,
-                              selected, hovered, opacity, vpn=vpn_leg)
+                              selected, hovered, opacity, vpn=vpn_leg, preserve=preserve)
 
         def register(path, gap, vpn_leg):
             if not self.map_only:
@@ -1009,8 +1051,12 @@ class Atlas(Gtk.Widget):
                         cr.move_to(*points[0])
                         for point in points[1:]:
                             cr.line_to(*point)
-                        stroke(gap, vpn_leg)
-                        register(path, gap, vpn_leg)
+                        inline = inline_pulses is not None and animate and not gap and not vpn_leg
+                        stroke(gap, vpn_leg, preserve=inline)
+                        if inline:
+                            draw_globe_stripes(cr, path, self.route_palette.route_highlight, inline_pulses)
+                        else:
+                            register(path, gap, vpn_leg)
                 start = place
             return
 
@@ -1036,7 +1082,7 @@ class Atlas(Gtk.Widget):
                     register(RoutePath(x, y, px, py, lift, up_until, down_until, selected, dimmed), gap, vpn_leg)
                 x, y, previous_lon = px, py, lon
 
-    def stroke_route(self, cr, color, denied, confirmed, gap, selected, hovered, opacity, *, vpn=False):
+    def stroke_route(self, cr, color, denied, confirmed, gap, selected, hovered, opacity, *, vpn=False, preserve=False):
         emphasized = hovered or selected
         cr.set_dash([8, 4, 2, 4] if vpn else [3, 3] if confirmed else [5, 4] if denied or gap else [])
         if hovered:
@@ -1048,7 +1094,10 @@ class Atlas(Gtk.Widget):
         cr.stroke_preserve()
         cr.set_source_rgba(*color, (.75 if gap and not hovered else 1 if emphasized or confirmed else .70) * opacity)
         cr.set_line_width(3.3 if hovered else 2.4 if selected or confirmed else 1.5)
-        cr.stroke()
+        if preserve:
+            cr.stroke_preserve()
+        else:
+            cr.stroke()
 
     def route_style(self, group):
         palette = self.route_palette

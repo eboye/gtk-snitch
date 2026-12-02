@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from functools import cached_property
 import math
 
+import cairo
 import gi
 
 gi.require_version('Adw', '1')
@@ -16,6 +17,57 @@ ACTIVITY_WINDOW_US = 2_800_000
 FRAME_INTERVAL_US = 32_000
 UNFOCUSED_OPACITY = .62
 MAX_ROUTE_LIFT = 85
+IDLE_STRIPE_ALPHA = .52
+ACTIVE_STRIPE_ALPHA = .76
+
+
+def stripe_phases(route, now, seconds):
+    upload, download = route.up_until > now, route.down_until > now
+    if upload:
+        yield 90 * seconds, True
+    if download:
+        yield -90 * seconds - 28, True
+    if not (upload or download):
+        yield 32 * seconds, False
+
+
+def stripe_opacities(alpha):
+    return (0, 0), (.09, alpha), (.35, alpha), (.50, 0), (1, 0)
+
+
+def stripe_geometry(route, length, start, direction, phase, active):
+    period = min(length, 62 if active else 76)
+    width = (1.55 if route.selected else 1.15) if active else .9
+    end_x, end_y = route.point(1)
+    offset = (phase - end_x * .31 - end_y * .19) % period
+    x, y = start
+    dx, dy = direction
+    first = (x + dx * offset, y + dy * offset)
+    return first, (first[0] + dx * period, first[1] + dy * period), width
+
+
+def draw_globe_stripes(cr, route, color, now):
+    """Paint into the current route layer so fullscreen rotation needs no mask pass."""
+    length = sum(math.dist(start, end) for start, end in zip(route.points, route.points[1:]))
+    start, end = route.points[0], route.points[-1]
+    chord = math.dist(start, end)
+    if length >= 12 and chord:
+        direction = ((end[0] - start[0]) / chord, (end[1] - start[1]) / chord)
+        cr.save()
+        cr.set_dash([])
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        for phase, active in stripe_phases(route, now, now / GLib.USEC_PER_SEC):
+            first, second, width = stripe_geometry(route, length, start, direction, phase, active)
+            gradient = cairo.LinearGradient(*first, *second)
+            gradient.set_extend(cairo.EXTEND_REPEAT)
+            alpha = (ACTIVE_STRIPE_ALPHA if active else IDLE_STRIPE_ALPHA) * (UNFOCUSED_OPACITY if route.dimmed else 1)
+            for offset, opacity in stripe_opacities(alpha):
+                gradient.add_color_stop_rgba(offset, *color, opacity)
+            cr.set_source(gradient)
+            cr.set_line_width(width)
+            cr.stroke_preserve()
+        cr.restore()
+    cr.new_path()
 
 
 def route_lift(dx, dy):
@@ -192,6 +244,8 @@ class RouteAnimation(Gtk.Widget):
         self.motion.set_repeat_count(0)
 
     def set_routes(self, routes, width, height, obstacles, palette):
+        if not routes and not self.paths:
+            return
         self.paths = []
         for route in routes:
             span = route.visible_span(width, height)
@@ -211,7 +265,7 @@ class RouteAnimation(Gtk.Widget):
             self.palette = palette
             self.stops = {
                 (active, dimmed): self.stripe_stops(palette.route_highlight, alpha * opacity)
-                for active, alpha in ((False, .52), (True, .76))
+                for active, alpha in ((False, IDLE_STRIPE_ALPHA), (True, ACTIVE_STRIPE_ALPHA))
                 for dimmed, opacity in ((False, 1), (True, UNFOCUSED_OPACITY))
             }
         self.sync_animation()
@@ -277,20 +331,15 @@ class RouteAnimation(Gtk.Widget):
             self.mask.snapshot(snapshot, self.get_width(), self.get_height())
             snapshot.pop()
         for route, *stroke_path in self.paths:
-            up, down = route.up_until > now, route.down_until > now
-            if not (up or down):
-                self.draw_stream(snapshot, bounds, route, *stroke_path, phase=32 * seconds, active=False)
-            if up:
-                self.draw_stream(snapshot, bounds, route, *stroke_path, phase=90 * seconds, active=True)
-            if down:
-                self.draw_stream(snapshot, bounds, route, *stroke_path, phase=-90 * seconds - 28, active=True)
+            for phase, active in stripe_phases(route, now, seconds):
+                self.draw_stream(snapshot, bounds, route, *stroke_path, phase=phase, active=active)
         if self.mask is not None:
             snapshot.pop()
 
     @staticmethod
     def stripe_stops(color, alpha):
         stops = []
-        for offset, opacity in ((0, 0), (.09, alpha), (.35, alpha), (.50, 0), (1, 0)):
+        for offset, opacity in stripe_opacities(alpha):
             rgba = Gdk.RGBA()
             rgba.red, rgba.green, rgba.blue = color
             rgba.alpha = opacity
@@ -300,14 +349,9 @@ class RouteAnimation(Gtk.Widget):
         return stops
 
     def draw_stream(self, snapshot, bounds, route, path, length, start, direction, *, phase, active):
-        period = min(length, 62 if active else 76)
-        width = (1.55 if route.selected else 1.15) if active else .9
-        end_x, end_y = route.point(1)
-        offset = (phase - end_x * .31 - end_y * .19) % period
-        x, y = start
-        dx, dy = direction
-        first = Graphene.Point().init(x + dx * offset, y + dy * offset)
-        second = Graphene.Point().init(first.x + dx * period, first.y + dy * period)
+        origin, end, width = stripe_geometry(route, length, start, direction, phase, active)
+        first = Graphene.Point().init(*origin)
+        second = Graphene.Point().init(*end)
         # The stroke stays fixed so GSK can reuse its mask while only the fill moves.
         snapshot.push_stroke(path, self.strokes[width])
         snapshot.append_repeating_linear_gradient(bounds, first, second, self.stops[active, route.dimmed])
