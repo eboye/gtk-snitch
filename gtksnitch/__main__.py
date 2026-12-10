@@ -4114,6 +4114,7 @@ class Application(Adw.Application):
         self.traffic_tray = None
         self.setup_dialog = None
         self.setup_offered = False
+        self.app_hash_reviews = {}
         self.pending_endpoint_sharing = None
         self.add_main_option('setup', 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              'Open the setup wizard', None)
@@ -4325,26 +4326,54 @@ class Application(Adw.Application):
     def open_watched_hash_review(self, identifier):
         if not valid_app_identity(identifier):
             return
-        self.present_window()
-        window = self.dashboard_window()
+        if identifier in self.app_hash_reviews:
+            if dialog := self.app_hash_reviews[identifier]:
+                dialog.present(None)
+            return
+
+        def closed(dialog):
+            if self.app_hash_reviews.get(identifier) is dialog:
+                self.app_hash_reviews.pop(identifier)
+
+        dialog = AppHashReviewDialog()
+        self.app_hash_reviews[identifier] = dialog
+        dialog.connect('closed', closed)
+        self.present_app_hash_alert(dialog)
 
         def approve(app_id, executable, digest, old_digest):
-            def finished(result, error):
-                if error or result:
-                    message = 'New hash approved and old hash revoked' if old_digest else 'Executable hash approved'
-                    window.toasts.add_toast(Adw.Toast.new(error or message))
+            self.app_hash_reviews[identifier] = None  # The authorization job owns this review until it finishes.
 
-            run_job(window, lambda: approve_reviewed_hash(self.firewall, app_id, executable, digest, old_digest), finished)
+            def finished(result, error):
+                self.app_hash_reviews.pop(identifier)
+                if not (result or error):
+                    return
+                if error:
+                    message = 'Could not approve executable hash'
+                else:
+                    message = 'New hash approved and old hash revoked' if old_digest else 'Executable hash approved'
+                feedback = Adw.AlertDialog(heading=message, body=error or identifier, body_use_markup=False)
+                feedback.add_response('close', 'Close')
+                feedback.set_default_response('close')
+                feedback.set_close_response('close')
+                self.present_app_hash_alert(feedback)
+
+            run_application_job(self, lambda: approve_reviewed_hash(self.firewall, app_id, executable, digest, old_digest),
+                                finished)
 
         def reviewed(review, error):
-            if window.get_application() is not self:
+            if self.app_hash_reviews.get(identifier) is not dialog:
                 return
             if error:
-                window.toasts.add_toast(Adw.Toast.new(error))
+                dialog.set_heading('Could not review executable hash')
+                dialog.set_body(error)
             else:
-                AppHashReviewDialog(identifier, review['executable'], review, approve).present(window)
+                dialog.show_review(identifier, review['executable'], review, approve)
 
-        run_job(window, lambda: self.firewall.review_watched_app_hash(identifier), reviewed)
+        run_application_job(self, lambda: self.firewall.review_watched_app_hash(identifier), reviewed)
+
+    def present_app_hash_alert(self, dialog):
+        dialog.present(None)
+        self.add_window(dialog.get_root())
 
     def do_command_line(self, command_line):
         options = command_line.get_options_dict()

@@ -779,7 +779,9 @@ class RuleEditor(Adw.Dialog):
         executable = self.selected_executable()
 
         def show_review(review):
-            AppHashReviewDialog(identifier, executable, review, self.approve_executable_hash).present(self.window)
+            dialog = AppHashReviewDialog()
+            dialog.show_review(identifier, executable, review, self.approve_executable_hash)
+            dialog.present(self.window)
 
         self.run_hash_job(
             lambda: self.firewall.review_app_hash(identifier, executable),
@@ -842,7 +844,14 @@ class RuleEditor(Adw.Dialog):
 
 
 class AppHashReviewDialog(Adw.AlertDialog):
-    def __init__(self, identifier, executable, review, approve):
+    def __init__(self):
+        super().__init__(heading='Review executable hash', body='Reading the current executable hash…',
+                         body_use_markup=False)
+        self.add_response('close', 'Close')
+        self.set_default_response('close')
+        self.set_close_response('close')
+
+    def show_review(self, identifier, executable, review, approve):
         digest = review['sha256']
         can_approve = not (review['approved'] or review['authorization_error'])
         if review['approved']:
@@ -852,7 +861,7 @@ class AppHashReviewDialog(Adw.AlertDialog):
         else:
             body = ('Verify the software release before you approve it. An administrator must authorize adding '
                     'this hash for every rule that uses this managed app ID.')
-        super().__init__(heading='Review executable hash', body=body, body_use_markup=False)
+        self.set_body(body)
         details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         identity = wrap_label(f'{identifier}\n{executable}')
         identity.set_selectable(True)
@@ -879,10 +888,8 @@ class AppHashReviewDialog(Adw.AlertDialog):
                 revoke.set_sensitive(False)
                 details.append(wrap_label(replacement_error, 'dim-label'))
         self.set_extra_child(details)
-        self.add_response('close', 'Cancel' if can_approve else 'Close')
-        self.set_default_response('close')
-        self.set_close_response('close')
         if can_approve:
+            self.set_response_label('close', 'Cancel')
             self.add_response('approve', 'Approve Hash…')
             self.set_response_appearance('approve', Adw.ResponseAppearance.SUGGESTED)
             has_revoke_choice = revoke is not None and revoke.get_sensitive()
