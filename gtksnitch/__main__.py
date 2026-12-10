@@ -141,7 +141,7 @@ from .traffic_chart import (
 from .traffic_history import HistoryDeletion
 from .traffic_store import TrafficRecorder
 from .traffic_tray import TrafficTray
-from .ui import CLEAR_FILTERS, EmptyState, vertical_scroll
+from .ui import CLEAR_FILTERS, EmptyState, vertical_scroll, wrap_label
 from .wifi_profiles import WifiProfileMonitor
 
 DETAILS_DRAWER_WIDTH = 840
@@ -4318,10 +4318,29 @@ class Application(Adw.Application):
         run_application_job(self, self.firewall.take_rule_notifications, received)
 
     def open_rule_notification(self, _action, target):
-        self.present_window()
+        dialog = Adw.AlertDialog(heading='Connection notification')
+        dialog.add_response('close', 'Close')
+        dialog.set_close_response('close')
+        dialog.set_default_response('close')
         if row := self.rule_notification_details.get(target.get_string()):
-            hit = LogEntry(row, row.last_seen, row.observed_verdict, 0, row.last_seen, False)
-            self.dashboard_window().show_log_entry(hit)
+            entry = LogEntry(row, row.last_seen, row.observed_verdict, 0, row.last_seen, False)
+            details = wrap_label(log_entry_text(entry))
+            details.set_selectable(True)
+            details.set_max_width_chars(48)
+            dialog.set_extra_child(details)
+            dialog.add_response('dashboard', 'Open in Dashboard')
+
+            def open_details(*_args):
+                self.present_window()
+                window = self.dashboard_window()
+                if window.map_only:
+                    window.set_map_fullscreen(False)
+                window.show_log_entry(entry)
+
+            dialog.connect('response::dashboard', open_details)
+        else:
+            dialog.set_body('The connection details for this alert are no longer available.')
+        self.present_standalone_alert(dialog)
 
     def open_watched_hash_review(self, identifier):
         if not valid_app_identity(identifier):
@@ -4338,7 +4357,7 @@ class Application(Adw.Application):
         dialog = AppHashReviewDialog()
         self.app_hash_reviews[identifier] = dialog
         dialog.connect('closed', closed)
-        self.present_app_hash_alert(dialog)
+        self.present_standalone_alert(dialog)
 
         def approve(app_id, executable, digest, old_digest):
             self.app_hash_reviews[identifier] = None  # The authorization job owns this review until it finishes.
@@ -4355,7 +4374,7 @@ class Application(Adw.Application):
                 feedback.add_response('close', 'Close')
                 feedback.set_default_response('close')
                 feedback.set_close_response('close')
-                self.present_app_hash_alert(feedback)
+                self.present_standalone_alert(feedback)
 
             run_application_job(self, lambda: approve_reviewed_hash(self.firewall, app_id, executable, digest, old_digest),
                                 finished)
@@ -4371,7 +4390,7 @@ class Application(Adw.Application):
 
         run_application_job(self, lambda: self.firewall.review_watched_app_hash(identifier), reviewed)
 
-    def present_app_hash_alert(self, dialog):
+    def present_standalone_alert(self, dialog):
         dialog.present(None)
         self.add_window(dialog.get_root())
 

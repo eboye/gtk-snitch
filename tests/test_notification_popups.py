@@ -2,6 +2,7 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from gtksnitch.__main__ import Application, Gdk, Gio, GLib, Gtk
+from gtksnitch.connections import Connection
 from gtksnitch.firewall import FirewallError
 
 
@@ -22,17 +23,12 @@ def find_button(widget, label):
 
 
 @skipUnless(Gdk.Display.get_default(), 'Requires a GTK display')
-class AppHashReviewPopupTests(TestCase):
+class NotificationPopupTestCase(TestCase):
     def setUp(self):
         self.app = Application(demo=True)
         self.app.set_application_id(f'io.github.gtksnitch.Test.{self._testMethodName}')
         self.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
         self.app.register(None)
-        self.app.firewall = Mock()
-        self.app.firewall.review_watched_app_hash.return_value = {
-            'executable': EXECUTABLE, 'sha256': DIGEST, 'approved': False, 'authorization_error': '',
-        }
-        self.app.firewall.approve_app_hash.return_value = True
         self.addCleanup(self.close_windows)
 
     def close_windows(self):
@@ -56,6 +52,16 @@ class AppHashReviewPopupTests(TestCase):
     def popup(self):
         window, = self.app.get_windows()
         return window.get_child()
+
+
+class AppHashReviewPopupTests(NotificationPopupTestCase):
+    def setUp(self):
+        super().setUp()
+        self.app.firewall = Mock()
+        self.app.firewall.review_watched_app_hash.return_value = {
+            'executable': EXECUTABLE, 'sha256': DIGEST, 'approved': False, 'authorization_error': '',
+        }
+        self.app.firewall.approve_app_hash.return_value = True
 
     def test_review_and_approval_work_without_presenting_the_dashboard(self):
         with patch.object(self.app, 'present_window') as present_dashboard:
@@ -85,3 +91,42 @@ class AppHashReviewPopupTests(TestCase):
             dialog.close()
             self.assertEqual(self.app.get_windows(), [])
             present_dashboard.assert_not_called()
+
+
+class RuleNotificationPopupTests(NotificationPopupTestCase):
+    def setUp(self):
+        super().setUp()
+        self.target = GLib.Variant('s', 'rule-notification/notify-rule/connection')
+        self.connection = Connection('connection', 'Firefox', 'example.com', '203.0.113.10', 443, 'TCP',
+                                     None, 'deny', '', observed_verdict='deny', last_seen=1000)
+        self.app.rule_notification_details = {self.target.get_string(): self.connection}
+
+    def test_notify_rule_opens_details_and_can_jump_to_dashboard(self):
+        dashboard = Mock(map_only=True)
+        with (patch.object(self.app, 'present_window') as present_dashboard,
+              patch.object(self.app, 'dashboard_window', return_value=dashboard)):
+            self.app.open_rule_notification(None, self.target)
+            present_dashboard.assert_not_called()
+            dialog = self.popup()
+            details = dialog.get_extra_child().get_label()
+            self.assertIn('Firefox · Denied by OpenSnitch', details)
+            self.assertIn('example.com', details)
+            self.assertIn('203.0.113.10:443', details)
+
+            open_dashboard = find_button(dialog, 'Open in Dashboard')
+            self.assertIsNotNone(open_dashboard)
+            open_dashboard.emit('clicked')
+            present_dashboard.assert_called_once_with()
+            dashboard.set_map_fullscreen.assert_called_once_with(False)
+            entry, = dashboard.show_log_entry.call_args.args
+            self.assertEqual(entry.connection, self.connection)
+            self.assertEqual(self.app.get_windows(), [])
+
+    def test_old_notification_opens_a_message_without_the_dashboard(self):
+        self.app.rule_notification_details.clear()
+        with patch.object(self.app, 'present_window') as present_dashboard:
+            self.app.open_rule_notification(None, self.target)
+            present_dashboard.assert_not_called()
+            dialog = self.popup()
+            self.assertIn('no longer available', dialog.get_body())
+            self.assertIsNone(find_button(dialog, 'Open in Dashboard'))
