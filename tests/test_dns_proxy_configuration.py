@@ -19,6 +19,16 @@ class FakeDNSProxy:
         self.port = 41000
         self.fail_start = False
         self.fail_stop = False
+        self.fail_linger = False
+        self.lingers = False
+
+    def lingering(self):
+        return self.lingers
+
+    def set_lingering(self, enabled):
+        if self.fail_linger:
+            raise OSError('Lingering is not permitted.')
+        self.lingers = enabled
 
     def unavailable_reason(self):
         return ''
@@ -97,6 +107,63 @@ class DNSProxyConfigurationTests(TestCase):
                 host.configure_dns(settings)
             self.assertEqual(call.call_count, 1)
             self.assertEqual(call.call_args.args[0], 'ConfigureDNSWithFallbackTransport')
+
+    def test_proxy_keeps_running_after_logout_until_system_dns_returns(self):
+        self.assertEqual(self.dns().configure_dns(self.config)['reason'], '')
+        self.assertTrue(self.proxy.lingers)
+        self.dns().configure_dns({**self.config, 'primary': 'google'})
+        self.assertTrue(self.proxy.lingers)
+        self.dns().configure_dns(None)
+        self.assertFalse(self.proxy.lingers)
+
+    def test_built_in_tls_does_not_keep_user_services_running(self):
+        self.dns().configure_dns({**self.config, 'transport': 'dot'})
+        self.assertFalse(self.proxy.lingers)
+
+    def test_switching_to_built_in_tls_releases_lingering(self):
+        self.dns().configure_dns(self.config)
+        self.dns().configure_dns({**self.config, 'transport': 'dot'})
+        self.assertFalse(self.proxy.lingers)
+
+    def test_lingering_the_user_enabled_is_left_alone(self):
+        self.proxy.lingers = True
+        self.dns().configure_dns(self.config)
+        self.dns().configure_dns(None)
+        self.assertTrue(self.proxy.lingers)
+
+    def test_failed_proxy_start_does_not_leave_lingering_on(self):
+        self.proxy.fail_start = True
+        with self.assertRaises(OSError):
+            self.dns().configure_dns(self.config)
+        self.assertFalse(self.proxy.lingers)
+
+    def test_failed_dns_change_releases_lingering(self):
+        self.backend.fail_on = ('wlan0', 'dns')
+        with self.assertRaises(OSError):
+            self.dns().configure_dns(self.config)
+        self.assertFalse(self.proxy.lingers)
+
+    def test_dns_still_works_with_a_warning_if_lingering_is_unavailable(self):
+        self.proxy.fail_linger = True
+        status = self.dns().configure_dns(self.config)
+        self.assertTrue(status['active'])
+        self.assertIn('log out', status['reason'])
+        self.assertFalse(self.dns().configure_dns(None)['managed'])
+
+    def test_restart_releases_lingering_left_by_the_previous_boot(self):
+        self.dns().configure_dns(self.config)
+        restarted = self.dns()
+        restarted.boot_id = 'next-boot'
+        self.proxy.fail_linger = True
+        restarted.read_dns_settings()
+        self.assertTrue(self.proxy.lingers)
+        self.assertEqual(len(restarted.read_dns_settings()['diagnostics']), 2)
+        self.proxy.fail_linger = False
+        restarted.configure_dns(None)
+        self.assertFalse(self.proxy.lingers)
+        self.proxy.lingers = True
+        restarted.read_dns_settings()
+        self.assertTrue(self.proxy.lingers)
 
     def test_proxy_start_failure_preserves_old_dns(self):
         self.proxy.fail_start = True

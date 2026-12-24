@@ -1,3 +1,4 @@
+import ctypes
 import json
 import os
 import sqlite3
@@ -6,9 +7,10 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
+from enum import Enum, auto
 from itertools import groupby
 from pathlib import Path
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 
 from gi.repository import GLib
@@ -33,6 +35,8 @@ from .traffic_history import (
 
 SAVE_INTERVAL = 10
 LOAD_RETRY_INTERVAL = 60
+CLOCK_SETTLE_SECONDS = 3600
+CLOCK_UNSYNCHRONIZED = 5
 HISTORY_BYTES = 32 * 1024 * 1024
 ARCHIVE_BYTES = 128 * 1024 * 1024
 ENCRYPTION_VERSION = 1
@@ -45,6 +49,25 @@ CREATE TABLE IF NOT EXISTS samples (
     archived INTEGER NOT NULL DEFAULT 0
 )
 """
+
+
+class ClockTrust(Enum):
+    SETTLING = auto()  # Time sync may still correct the clock, so it cannot decide what to delete.
+    UNSYNCHRONIZED = auto()
+    SYNCHRONIZED = auto()
+
+
+def adjtimex():
+    # A zeroed timex request reads the state without changing the clock. The buffer exceeds its size.
+    return ctypes.CDLL(None).adjtimex(ctypes.create_string_buffer(1024))
+
+
+def clock_trust(uptime=None):
+    if 0 <= adjtimex() < CLOCK_UNSYNCHRONIZED:
+        return ClockTrust.SYNCHRONIZED
+    # A computer without time sync still has to expire its history.
+    uptime = monotonic() if uptime is None else uptime
+    return ClockTrust.SETTLING if uptime < CLOCK_SETTLE_SECONDS else ClockTrust.UNSYNCHRONIZED
 
 
 def traffic_store_path():
@@ -118,6 +141,7 @@ class TrafficStore:
         self.boot_id = current_boot_id() if boot_id is None else boot_id
         self.key_provider = key_provider
         self.cipher = None
+        self.unreadable = 0
 
     @contextmanager
     def open(self):
@@ -173,6 +197,7 @@ class TrafficStore:
         condition = f'archived IN ({placeholders}) AND ended_at <= ?'
         params = (*resolutions, cutoff)
         batches = []
+        summarized = []
         samples = db.execute(
             f'SELECT ended_at, boot, records, payload, archived FROM samples WHERE {condition} ORDER BY ended_at',
             params,
@@ -182,52 +207,77 @@ class TrafficStore:
             for row in group:
                 try:
                     raw.append(self.restore_sample(row))
-                except (KeyError, TypeError, ValueError, zlib.error):
+                except (TrafficEncryptionError, KeyError, TypeError, ValueError, zlib.error):
                     continue
             if raw:
+                summarized.extend((sample.ended_at,) for sample in raw)
                 batches.append(self.record(archive_samples(raw, interval), boot))
         if batches:
-            db.execute(f'DELETE FROM samples WHERE {condition}', params)
+            db.executemany('DELETE FROM samples WHERE ended_at = ?', summarized)
             db.executemany('INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?, ?)', batches)
 
-    def prune(self, db, now, retention_seconds):
-        db.execute('DELETE FROM samples WHERE ended_at <= ? OR ended_at > ?',
-                   (now - retention_seconds, now))
+    def prune(self, db, now, retention_seconds, trust):
+        if trust is ClockTrust.SETTLING:
+            return
+        db.execute('DELETE FROM samples WHERE ended_at <= ?', (now - retention_seconds,))
+        if trust is ClockTrust.SYNCHRONIZED:
+            db.execute('DELETE FROM samples WHERE ended_at > ?', (now,))
         extended = retention_seconds > EXTENDED_RETENTION_SECONDS
         if extended:
             self.compact(db, archive_cutoff(now), ARCHIVE_INTERVAL_SECONDS, (0,))
         if retention_seconds > HOURLY_THRESHOLD_SECONDS:
             cutoff = archive_cutoff(now, HOURLY_INTERVAL_SECONDS, HOURLY_THRESHOLD_SECONDS)
             self.compact(db, cutoff, HOURLY_INTERVAL_SECONDS, (1, ARCHIVE_INTERVAL_SECONDS))
+        summarized = 0
+        while expired := self.over_limit(db, now, retention_seconds):
+            # Summarize full intervals before giving up any traffic.
+            complete = archive_cutoff(now, keep=0)
+            oldest, = db.execute('SELECT min(ended_at) FROM samples WHERE archived = 0 AND ended_at > ? AND ended_at <= ?',
+                                 (summarized, complete)).fetchone()
+            if oldest is not None:
+                summarized = archive_bin(oldest) * ARCHIVE_INTERVAL_SECONDS
+                self.compact(db, summarized, ARCHIVE_INTERVAL_SECONDS, (0,))
+            else:
+                db.executemany('DELETE FROM samples WHERE ended_at = ?', expired)
+                break
+
+    @staticmethod
+    def over_limit(db, now, retention_seconds):
+        extended = retention_seconds > EXTENDED_RETENTION_SECONDS
         limit = history_sample_limit(retention_seconds)
         record_limit = ARCHIVE_RECORD_LIMIT if extended else HISTORY_RECORD_LIMIT
         byte_limit = ARCHIVE_BYTES if extended else HISTORY_BYTES
         count = stored_bytes = 0
         expired = []
         for index, (ended, records, size) in enumerate(db.execute(
-            'SELECT ended_at, records, length(payload) FROM samples ORDER BY ended_at DESC',
+            'SELECT ended_at, records, length(payload) FROM samples WHERE ended_at <= ? ORDER BY ended_at DESC', (now,),
         )):
             count += records
             stored_bytes += size
             if index >= limit or stored_bytes > byte_limit or (index and count > record_limit):
                 expired.append((ended,))
-        db.executemany('DELETE FROM samples WHERE ended_at = ?', expired)
+        return expired
 
-    def write(self, samples, *, now, retention_seconds=DEFAULT_TRAFFIC_HISTORY_SECONDS):
+    def write(self, samples, *, now, retention_seconds=DEFAULT_TRAFFIC_HISTORY_SECONDS, trust=ClockTrust.SYNCHRONIZED):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600)
         with self.open() as db:
             rows = (self.record(sample, self.boot_id) for sample in samples)
             db.executemany('INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?, ?)', rows)
-            self.prune(db, now, retention_seconds)
+            self.prune(db, now, retention_seconds, trust)
 
-    def load(self, *, now, monotonic_now, retention_seconds=DEFAULT_TRAFFIC_HISTORY_SECONDS):
+    def load(self, *, now, monotonic_now, retention_seconds=DEFAULT_TRAFFIC_HISTORY_SECONDS,
+             trust=ClockTrust.SYNCHRONIZED):
         samples = []
+        self.unreadable = 0
         if not self.path.exists():
             return samples
         with self.open() as db:
-            self.prune(db, now, retention_seconds)
-            for row in db.execute('SELECT ended_at, boot, records, payload, archived FROM samples ORDER BY ended_at'):
+            self.prune(db, now, retention_seconds, trust)
+            for row in db.execute(
+                'SELECT ended_at, boot, records, payload, archived FROM samples '
+                'WHERE ended_at > ? AND ended_at <= ? ORDER BY ended_at', (now - retention_seconds, now),
+            ):
                 ended_at, boot_id = row[:2]
                 tick = monotonic_now - max(1, round((now - ended_at) * GLib.USEC_PER_SEC))
                 if samples and tick <= samples[-1].sampled_at:
@@ -235,6 +285,10 @@ class TrafficStore:
                 prefix = '' if boot_id == self.boot_id else f'boot/{boot_id}/'
                 try:
                     sample = self.restore_sample(row, prefix=prefix, tick=tick)
+                except TrafficEncryptionError:
+                    # The key was verified on opening, so only this sample is damaged.
+                    self.unreadable += 1
+                    continue
                 except (KeyError, TypeError, ValueError, zlib.error):
                     continue
                 samples.append(sample)
@@ -267,10 +321,10 @@ class TrafficStore:
         return [self.restore_sample(row, prefix='' if row[1] == self.boot_id else f'boot/{row[1]}/')
                 for row in rows]
 
-    def trim(self, *, now, retention_seconds):
+    def trim(self, *, now, retention_seconds, trust=ClockTrust.SYNCHRONIZED):
         if self.path.exists():
             with self.open() as db:
-                self.prune(db, now, retention_seconds)
+                self.prune(db, now, retention_seconds, trust)
 
     def clear(self):
         if self.path.exists():
@@ -307,6 +361,7 @@ class TrafficRecorder:
         self.on_loaded = on_loaded
         self.on_error = on_error
         self.error = ''
+        self.notice = ''
         self.pending = []
         self.writing = None
         self.closed = self.cleared = False
@@ -318,7 +373,9 @@ class TrafficRecorder:
         self.timer = GLib.timeout_add_seconds(SAVE_INTERVAL, self.flush)
 
     def start_load(self):
-        load = self.worker.submit(self.store.load, now=time(), monotonic_now=GLib.get_monotonic_time(),
+        # Judge the clock along with reading it. Time sync can correct it before the worker runs.
+        trust = clock_trust()
+        load = self.worker.submit(self.store.load, trust=trust, now=time(), monotonic_now=GLib.get_monotonic_time(),
                                   retention_seconds=self.retention_seconds)
         self.next_load_attempt = GLib.get_monotonic_time() + LOAD_RETRY_INTERVAL * GLib.USEC_PER_SEC
         load.add_done_callback(lambda result: GLib.idle_add(self.finish_load, result))
@@ -337,7 +394,7 @@ class TrafficRecorder:
         except (OSError, sqlite3.Error, TypeError, ValueError) as error:
             GLib.idle_add(self.set_error, str(error))
         else:
-            GLib.idle_add(self.set_error, '')
+            GLib.idle_add(self.set_error, self.notice)
 
     def finish_load(self, future):
         if not self.closed and not self.cleared:
@@ -347,25 +404,34 @@ class TrafficRecorder:
                 self.set_error(str(error))
             else:
                 self.history_loaded = True
-                self.set_error('')
+                if count := self.store.unreadable:
+                    self.notice = f'{count} saved {"sample" if count == 1 else "samples"} could not be read.'
+                self.set_error(self.notice)
                 self.on_loaded([sample for sample in samples if sample.ended_at > self.restore_cutoff])
         return GLib.SOURCE_REMOVE
 
     def record(self, sample):
         self.pending.append(sample)
-        if len(self.pending) > history_sample_limit(self.retention_seconds):
-            del self.pending[0]
+        limit = history_sample_limit(self.retention_seconds)
+        records = 0
+        for index in range(len(self.pending) - 1, -1, -1):
+            records += len(self.pending[index].rows) + len(self.pending[index].events)
+            if index < len(self.pending) - 1 and records > HISTORY_RECORD_LIMIT:
+                del self.pending[:index + 1]
+                break
+        del self.pending[:-limit]
 
     def set_retention(self, seconds):
         previous = self.retention_seconds
         self.retention_seconds = seconds
+        trust = clock_trust()
         now = time()
         if seconds < previous:
             self.restore_cutoff = max(self.restore_cutoff, now - seconds)
             self.pending = [sample for sample in self.pending if sample.ended_at > self.restore_cutoff]
         if (seconds < previous or previous <= EXTENDED_RETENTION_SECONDS < seconds
                 or previous <= HOURLY_THRESHOLD_SECONDS < seconds):
-            self.writing = self.worker.submit(self.store.trim, now=now, retention_seconds=seconds)
+            self.writing = self.worker.submit(self.store.trim, now=now, retention_seconds=seconds, trust=trust)
             self.writing.add_done_callback(self.finished_write)
 
     def flush(self, *, final=False):
@@ -375,7 +441,8 @@ class TrafficRecorder:
             return GLib.SOURCE_CONTINUE
         if self.pending and (final or self.writing is None or self.writing.done()):
             pending, self.pending = self.pending, []
-            self.writing = self.worker.submit(self.store.write, pending, now=time(),
+            trust = clock_trust()
+            self.writing = self.worker.submit(self.store.write, pending, trust=trust, now=time(),
                                               retention_seconds=self.retention_seconds)
             self.writing.add_done_callback(self.finished_write)
         return GLib.SOURCE_CONTINUE
@@ -383,6 +450,7 @@ class TrafficRecorder:
     def clear(self):
         self.pending.clear()
         self.cleared = True
+        self.notice = ''
         self.writing = self.worker.submit(self.store.clear)
         self.writing.add_done_callback(self.finished_write)
 

@@ -93,44 +93,45 @@ def archive_samples(samples, interval=ARCHIVE_INTERVAL_SECONDS):
     for sample in samples:
         keys = {}
 
-        def archive_row(row, keys=keys):
+        def archive_key(row, keys=keys):
             if row.key not in keys:
                 keys[row.key] = archive_connection_key(row)
             key = keys[row.key]
             first_seen[key] = min(first_seen.get(key, row.first_seen_at), row.first_seen_at)
-            owners = tuple(dict.fromkeys(
-                replace(owner, pid='', fd='', parent_pid='', parent_name='', parent_executable='',
-                        ancestors=(), ancestry_complete=False, arguments=(), arguments_truncated=False)
-                for owner in row.owners
-            ))
-            return replace(row, key=key, pid='', local_endpoint='', sent=None, received=None, owners=owners,
-                           inode=0, cookie='', captured_at=0, counter_identity='',
-                           interval_sent=None, interval_received=None)
+            return key
 
         for row in sample.rows:
-            recorded = archive_row(row)
-            rows[recorded.key] = recorded
+            archived = archive_key(row)
+            rows[archived] = row
             up, down = sample.deltas[row.key]
-            before_up, before_down = deltas.get(recorded.key, (0, 0))
-            deltas[recorded.key] = before_up + up, before_down + down
+            before_up, before_down = deltas.get(archived, (0, 0))
+            deltas[archived] = before_up + up, before_down + down
         for row in sample.events:
             if not row.observed_verdict:
-                recorded = archive_row(row)
-                events[recorded.key] = recorded
+                events[archive_key(row)] = row
             else:
                 key = ((row.key, row.last_seen, row.observed_verdict)
                        if row.observed_blocked and interval == ARCHIVE_INTERVAL_SECONDS else row.key)
                 if key not in events or events[key].last_seen < row.last_seen:
                     events[key] = row
 
+    def summarize(key, row):
+        owners = tuple(dict.fromkeys(
+            replace(owner, pid='', fd='', parent_pid='', parent_name='', parent_executable='',
+                    ancestors=(), ancestry_complete=False, arguments=(), arguments_truncated=False)
+            for owner in row.owners
+        ))
+        return replace(row, key=key, pid='', local_endpoint='', sent=None, received=None, owners=owners,
+                       inode=0, cookie='', captured_at=0, counter_identity='',
+                       interval_sent=None, interval_received=None, first_seen_at=first_seen[key])
+
     last = samples[-1]
     activity = {key: (last.sampled_at + int(up > 0), last.sampled_at + int(down > 0))
                 for key, (up, down) in deltas.items()}
     return TrafficBucket(
-        tuple(replace(row, first_seen_at=first_seen[key]) for key, row in rows.items()), deltas, activity,
+        tuple(summarize(key, row) for key, row in rows.items()), deltas, activity,
         last.sampled_at, samples[0].started_at, last.ended_at,
-        tuple(row if row.observed_verdict else replace(row, first_seen_at=first_seen[key])
-              for key, row in events.items()), True, interval,
+        tuple(row if row.observed_verdict else summarize(key, row) for key, row in events.items()), True, interval,
     )
 
 
@@ -192,9 +193,11 @@ class TrafficHistory:
             while samples and samples[0].sampled_at <= cutoff:
                 self.discard_first(samples)
         extended = self.retention_seconds > EXTENDED_RETENTION_SECONDS
-        if extended and (available := self.recent or self.archives):
+        wall_now = 0
+        if available := self.recent or self.archives:
             last = available[-1]
             wall_now = last.ended_at + (now - last.sampled_at) / SECOND_US
+        if extended and wall_now:
             self.compact(self.recent, self.archives, archive_cutoff(wall_now), ARCHIVE_INTERVAL_SECONDS)
             if self.retention_seconds > HOURLY_THRESHOLD_SECONDS:
                 hourly_cutoff = archive_cutoff(wall_now, HOURLY_INTERVAL_SECONDS, HOURLY_THRESHOLD_SECONDS)
@@ -206,7 +209,11 @@ class TrafficHistory:
         while (count := len(self.hours) + len(self.archives) + len(self.recent)) and (
             count > limit or (count > 1 and self.record_count > record_limit)
         ):
-            self.discard_first(self.hours or self.archives or self.recent)
+            # Summarize a full interval before giving up any traffic.
+            if self.recent and 0 < self.recent[0].ended_at <= archive_cutoff(wall_now, keep=0):
+                self.compact(self.recent, self.archives, self.recent[0].ended_at, ARCHIVE_INTERVAL_SECONDS)
+            else:
+                self.discard_first(self.hours or self.archives or self.recent)
 
     def compact(self, source, target, cutoff, interval):
         while source and 0 < source[0].ended_at <= cutoff:

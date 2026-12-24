@@ -4664,7 +4664,9 @@ class Application(Adw.Application):
             window.history_status.set_visible(bool(error))
             window.history_status.set_tooltip_text(error or None)
             if error:
-                window.toasts.add_toast(Adw.Toast.new(f'Saved traffic history unavailable. {error}'))
+                loaded = self.traffic_recorder is not None and self.traffic_recorder.history_loaded
+                message = 'Some traffic history is missing.' if loaded else 'Saved traffic history unavailable.'
+                window.toasts.add_toast(Adw.Toast.new(f'{message} {error}'))
                 if not window.connection_log.history_ready:
                     window.connection_log.history_ready = True
                     window.refresh_connections()

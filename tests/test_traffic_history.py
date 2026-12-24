@@ -1,8 +1,9 @@
 from dataclasses import replace
 from unittest import TestCase
 
+from gtksnitch.connections import Place
 from gtksnitch.live import TrafficBucket, parse_sockets
-from gtksnitch.traffic_history import TrafficHistory, column_start
+from gtksnitch.traffic_history import TrafficHistory, archive_samples, column_start
 from gtksnitch.traffic_range import TrafficRange
 
 
@@ -50,6 +51,38 @@ class TrafficHistoryTests(TestCase):
         self.assertEqual(len(history.samples), 2)
         history.set_retention(900, now=7_201_000_000)
         self.assertEqual([entry.sampled_at for entry in history.samples], [7_201_000_000])
+
+    def test_busy_day_is_summarized_instead_of_dropping_its_oldest_traffic(self):
+        row, = parse_sockets('tcp ESTAB 0 0 10.0.0.2:5000 8.8.8.8:443 bytes_sent:10 users:(("firefox",pid=42,fd=1))')
+        history = TrafficHistory(retention_seconds=86_400, record_limit=200)
+        ends = range(90_010, 90_000 + 6 * 3600, 10)
+        for end in ends:
+            history.append(TrafficBucket.capture([row], [replace(row, sent=15)], {}, end * 1_000_000,
+                                                 started_at=end - 10, ended_at=end))
+        samples = history.samples
+        self.assertLess(samples[0].ended_at, 90_000 + 1800)
+        self.assertEqual(sum(up for sample in samples for up, _ in sample.deltas.values()), 5 * len(ends))
+        self.assertEqual([s.ended_at for s in samples], sorted(s.ended_at for s in samples))
+        self.assertLessEqual(history.record_count, 200)
+        self.assertEqual(history.record_count, sum(len(s.rows) + len(s.events) for s in samples))
+        self.assertTrue(all(not sample.archived for sample in samples[-60:]))
+
+    def test_quiet_day_keeps_every_detailed_sample(self):
+        history = TrafficHistory(retention_seconds=86_400)
+        for end in range(90_010, 100_000, 100):
+            history.append(TrafficBucket((), {}, {}, end * 1_000_000, end - 10, end))
+        self.assertFalse(any(sample.archived for sample in history.samples))
+
+    def test_summary_keeps_the_latest_row_and_earliest_sighting(self):
+        row, = parse_sockets('tcp ESTAB 0 0 10.0.0.2:5000 8.8.8.8:443 bytes_sent:10 users:(("firefox",pid=42,fd=1))')
+        samples = [TrafficBucket.capture([row], [replace(row, sent=15, first_seen_at=seen, place=Place(name, 'DE', 1, 2))], {},
+                                         end * 1_000_000, started_at=end - 2, ended_at=end)
+                   for end, seen, name in ((90_002, 5, 'old'), (90_004, 9, 'new'))]
+        summary = archive_samples(samples)
+        kept, = summary.rows
+        self.assertEqual((kept.first_seen_at, kept.place.city, kept.pid, kept.sent), (5, 'new', '', None))
+        self.assertEqual(kept.owners[0].pid, '')
+        self.assertEqual(summary.deltas, {kept.key: (10, 0)})
 
     def test_partial_oldest_column_resolves_to_the_correct_samples(self):
         self.assertEqual([column_start(11, 5, column) for column in range(4)], [0, 1, 6, 11])

@@ -654,14 +654,20 @@ class EncryptedDNS:
             state = self.read_json(self.path, {})
             if not isinstance(state, dict):
                 raise OSError('The DNS restoration state is invalid.')
-            if state.get('boot_id') != self.boot_id:
-                state = {'boot_id': self.boot_id, 'settings': None, 'changes': [], 'pending': []}
+            restarted = state.get('boot_id') != self.boot_id
+            if restarted:
+                state = {'boot_id': self.boot_id, 'settings': None, 'changes': [], 'pending': [],
+                         'linger': state.get('linger', False)}
+            state.setdefault('linger', False)
             state.setdefault('proxy', None)
             state.setdefault('pending_proxy', None)
             state.setdefault('retired_proxies', [])
             state.setdefault('direct_dns', '')
             state.setdefault('profile_dns_error', '')
             state['diagnostics'] = self.read_json(self.log_path, [])
+            if restarted and state['linger']:
+                self.release_linger(state)
+                self.save(state)  # Try once per boot. Later reads leave a failure for the next change.
             yield state
 
     @staticmethod
@@ -686,7 +692,7 @@ class EncryptedDNS:
 
     def save(self, state):
         fields = ('boot_id', 'settings', 'changes', 'pending', 'proxy', 'pending_proxy', 'retired_proxies', 'direct_dns',
-                  'profile_dns_error')
+                  'profile_dns_error', 'linger')
         self.write_json(self.path, {field: state[field] for field in fields})
 
     def add_event(self, state, action, detail, *, ok=True, name='', milliseconds=None):
@@ -786,6 +792,9 @@ class EncryptedDNS:
             status['reason'] = 'No active network interface has DNS servers.'
         if state['retired_proxies'] and not status['reason']:
             status['reason'] = 'Previous DNS proxy cleanup is pending. Restore system DNS to retry it.'
+        if status['active'] and uses_proxy(state['settings']) and not status['reason'] and not self.proxy.lingering():
+            status['reason'] = ('DNS for this computer stops when you log out. Apply settings again to keep it running, '
+                                'or restore system DNS first.')
         return status
 
     @staticmethod
@@ -813,7 +822,33 @@ class EncryptedDNS:
         if remaining != state['retired_proxies']:
             state['retired_proxies'] = remaining
             self.save(state)
+        self.release_linger(state)
         return error
+
+    def keep_after_logout(self, state):
+        """Keep the proxy running after logout, because system DNS still points at it."""
+        if self.proxy.lingering():
+            return
+        state['linger'] = True
+        self.save(state)
+        try:
+            self.proxy.set_lingering(True)
+        except OSError as error:
+            state['linger'] = False
+            self.save(state)
+            self.add_event(state, 'Settings', str(error), ok=False)
+
+    def release_linger(self, state):
+        """Undo keep_after_logout once no proxy needs it. A failure is retried on the next change."""
+        if not state['linger'] or state['proxy'] or state['pending_proxy'] or state['retired_proxies']:
+            return
+        try:
+            self.proxy.set_lingering(False)
+        except OSError as error:
+            self.add_event(state, 'Settings', str(error), ok=False)
+            return
+        state['linger'] = False
+        self.save(state)
 
     def ensure_proxy_running(self, state):
         if not state['proxy'] or not self.proxy.running(state['proxy']):
@@ -969,6 +1004,7 @@ class EncryptedDNS:
         try:
             if proxy is not None:
                 self.proxy.start(proxy, settings)
+                self.keep_after_logout(state)
             state['pending'] = transition
             self.save(state)
             for change in transition:

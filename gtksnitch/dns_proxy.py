@@ -1,5 +1,6 @@
 """An isolated host dnsproxy instance for encrypted DNS transports."""
 
+import os
 import re
 import socket
 import sys
@@ -181,6 +182,19 @@ class DNSProxy:
 
     def running(self, instance):
         return self.command('systemctl', '--user', 'is-active', '--quiet', unit_name(instance), timeout=3).returncode == 0
+
+    def lingering(self):
+        """Whether systemd keeps this user's services running after logout."""
+        try:
+            result = self.command('loginctl', 'show-user', str(os.getuid()), '--property=Linger', '--value', timeout=3)
+        except OSError:
+            return False
+        return result.returncode == 0 and result.stdout.strip() == 'yes'
+
+    def set_lingering(self, enabled):
+        result = self.command('loginctl', '--no-ask-password', 'enable-linger' if enabled else 'disable-linger')
+        if result.returncode:
+            raise OSError(f'Could not change whether services keep running after logout. {result.stderr.strip()}')
 
     def stop(self, instance):
         unit = unit_name(instance)
