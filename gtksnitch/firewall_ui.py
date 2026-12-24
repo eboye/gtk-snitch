@@ -2931,7 +2931,7 @@ class RuleManager(Gtk.Box):
         rule_status = 'Rules enabled' if enabled else 'Rules paused'
         self.policy_controls.set_subtitle('Status unavailable' if error else f'{profile} · {rule_status}')
         self.create.set_sensitive(enabled and not error and not controls.rules_locked)
-        self.reset_button.set_sensitive(not error and not controls.mode_locked)
+        self.reset_button.set_sensitive(not controls.mode_locked)
         self.backup_actions.lookup_action('import-selected').set_enabled(not controls.rules_locked)
         for name in ('restore', 'undo'):
             self.backup_actions.lookup_action(name).set_enabled(not controls.mode_locked)
@@ -3073,7 +3073,9 @@ class RuleManager(Gtk.Box):
         if len(profiles) > 6:
             lines.append(f'{len(profiles) - 6} more profiles')
         if preview['skipped']:
-            lines.append(f'{preview["skipped"]} expired or previous-boot rules will be skipped.')
+            lines.append(f'{preview["skipped"]} expired or ended rules will be skipped.')
+        if preview.get('turned_off'):
+            lines.append(f'{preview["turned_off"]} listener rules will be off until you turn them on.')
         if preview['missing_wifi']:
             lines.append(f'{preview["missing_wifi"]} Wi-Fi bindings need to be reassigned on this machine.')
         if not preview['wifi_verified']:
@@ -3081,7 +3083,7 @@ class RuleManager(Gtk.Box):
         dialog = Adw.AlertDialog(
             heading='Restore firewall backup?',
             body='This replaces current GTKSnitch rules and profiles and saves an undo copy. '
-                 'Subscribed blocklists stay configured.',
+                 'Subscribed blocklists stay configured.' + self.damaged_rules_notice(),
         )
         dialog.set_extra_child(wrap_label('\n'.join(lines)))
         dialog.add_response('cancel', 'Cancel')
@@ -3093,11 +3095,17 @@ class RuleManager(Gtk.Box):
             lambda: self.firewall.restore_backup(payload), 'Firewall backup restored.'))
         dialog.present(self.window)
 
+    def damaged_rules_notice(self):
+        if not self.load_error:
+            return ''
+        return ('\n\nThe current rules could not be read. GTKSnitch removes the ones it can still find, which may need '
+                'administrator approval. Check firewalld for rules that stay behind.')
+
     def confirm_reset(self, _button):
         dialog = Adw.AlertDialog.new(
             'Reset GTKSnitch?',
             'This removes GTKSnitch rules, expired rule history, saved traffic and network history, and traced routes, then restores the '
-            'default layout, appearance, filters, blocklists, and device location.',
+            'default layout, appearance, filters, blocklists, and device location.' + self.damaged_rules_notice(),
         )
         dialog.add_response('cancel', 'Cancel')
         dialog.add_response('reset', 'Reset GTKSnitch')

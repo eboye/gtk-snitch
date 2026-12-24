@@ -62,6 +62,26 @@ class OpenSnitchEventsTests(TestCase):
         event.connection.process_path = '/usr/bin/firefox'
         event.connection.user_id = os.getuid() if uid is None else uid
 
+    def test_unlisted_gtksnitch_rules_are_removed_from_the_daemon_by_name(self):
+        kept, lost = Rule('opensnitch', 'deny', 'always', address='192.0.2.1', id='1' * 32), 'gtksnitch-' + '2' * 32
+        self.bridge.daemon_rules = frozenset({'user-rule', lost})
+        sent = []
+
+        def reply(raw):
+            notification = self.messages['Notification'].FromString(raw)
+            sent.append((notification.type, notification.rules[0].name))
+            response, ready = self.bridge.pending[notification.id]
+            response.append(self.messages['Reply'](id=notification.id))
+            ready.set()
+
+        self.bridge.running, self.bridge.ids, self.bridge.pending = True, iter(range(9)), {}
+        self.bridge.channel = Mock(put=reply)
+        self.bridge.change(kept)
+        self.assertIn('gtksnitch-' + kept.id, self.bridge.daemon_rules)
+        self.bridge.remove_unlisted({'gtksnitch-' + kept.id})
+        self.assertEqual(sent, [(10, 'gtksnitch-' + kept.id), (9, lost)])
+        self.assertEqual(self.bridge.daemon_rules, {'user-rule', 'gtksnitch-' + kept.id})
+
     def test_helper_tcp_socket_requires_the_reported_tuple_uid_and_live_descriptor(self):
         uid = os.getuid()
         local = ('192.0.2.1', 50001)

@@ -6,7 +6,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from gtksnitch.firewall import FirewallError, FirewallRules, FirewallState, Rule, WifiProfileSettings
+from gtksnitch.firewall import FirewallError, FirewallRules, FirewallState, Rule, RuleGroup, WifiProfileSettings
+from gtksnitch.rule_subscriptions import RuleSubscription
+
+SESSION = '_34:123456'
+GROUP = 'f' * 32
 
 
 class FirewallBackupTests(TestCase):
@@ -96,3 +100,69 @@ class FirewallBackupTests(TestCase):
         self.firewall.restore_backup(exported)
         self.assertEqual(self.firewall.list_rules(), [blocklist])
         self.bridge.change.assert_not_called()
+
+    def save(self, **state):
+        with self.firewall.stage_state(FirewallState(**state)):
+            pass
+        return self.firewall.read_policy()
+
+    def bound_rule(self, **fields):
+        return Rule('opensnitch', 'deny', 'logout', address='192.0.2.9', executable='/usr/bin/browser',
+                    lifetime_anchor=SESSION, id='a' * 32, created=time(), boot=self.firewall.boot_id, **fields)
+
+    def test_undo_brings_back_subscriptions(self):
+        subscription = RuleSubscription('https://example.org/rules.json', {'b' * 32: ('c' * 32, 'd' * 64)})
+        before = self.save(rule_groups={GROUP: RuleGroup('Followed')}, rule_subscriptions={GROUP: subscription})
+        exported = self.firewall.export_backup()
+        self.assertNotIn('example.org', exported)
+        self.firewall.restore_backup(FirewallRules.backup_text(FirewallState()))
+        self.assertEqual(self.firewall.read_policy().rule_subscriptions, {})
+        self.firewall.restore_backup(self.firewall.read_undo_backup())
+        self.assertEqual(self.firewall.read_policy(), before)
+
+    def test_undo_brings_back_rules_bound_to_a_live_login(self):
+        rule = self.bound_rule()
+        with patch('gtksnitch.firewall.session_anchor', return_value=SESSION) as session:
+            before = self.save(rules=(rule,))
+            self.firewall.restore_backup(FirewallRules.backup_text(FirewallState()))
+            self.assertEqual(self.firewall.list_rules(), [])
+            undo = self.firewall.read_undo_backup()
+            self.assertEqual(self.firewall.preview_backup(undo)['rules'], 1)
+            self.firewall.restore_backup(undo)
+            self.assertEqual(self.firewall.read_policy(), before)
+            self.firewall.restore_backup(FirewallRules.backup_text(FirewallState()))
+            session.return_value = ''
+            preview = self.firewall.preview_backup(self.firewall.read_undo_backup())
+            self.assertEqual((preview['rules'], preview['skipped']), (0, 1))
+
+    def test_undo_brings_back_listener_rules_and_leaves_unit_blocks_off(self):
+        scoped = Rule('nftables', 'deny', 'boot', direction='incoming', protocol='tcp', port=8080,
+                      listener_cgroup='/system.slice/web.service', listener_cgroup_id=77, listener_wildcard=True,
+                      listener_wildcard_families=(4,), id='a' * 32, created=time(), boot=self.firewall.boot_id)
+        unit = Rule('listener-guard', 'deny', 'boot', direction='incoming', protocol='tcp', port=8081,
+                    listener_unit='web.socket', id='b' * 32, created=time(), boot=self.firewall.boot_id)
+        with (patch('gtksnitch.firewall.listener_instance_id', return_value=77) as instance,
+              patch('gtksnitch.firewall.run_nft'), patch('gtksnitch.firewall.update_listener_guard') as guard):
+            self.save(rules=(scoped, unit))
+            self.firewall.restore_backup(FirewallRules.backup_text(FirewallState()))
+            guard.assert_called_once_with(unit, False)
+            undo = self.firewall.read_undo_backup()
+            self.assertEqual(self.firewall.preview_backup(undo)['turned_off'], 1)
+            self.firewall.restore_backup(undo)
+            self.assertEqual(self.firewall.list_rules(), [scoped, replace(unit, disabled=True)])
+            guard.assert_called_once()
+            instance.return_value = 78
+            self.assertEqual(self.firewall.decode_backup(FirewallRules.backup_text(FirewallState()))[1], 0)
+
+    def test_only_the_saved_undo_copy_can_restore_bound_rules(self):
+        with patch('gtksnitch.firewall.session_anchor', return_value=SESSION):
+            self.save(rules=(self.bound_rule(),))
+            self.firewall.restore_backup(FirewallRules.backup_text(FirewallState()))
+            stale = self.firewall.read_undo_backup()
+            self.firewall.restore_backup(FirewallRules.backup_text(FirewallState()))
+            with self.assertRaisesRegex(ValueError, 'out of date'):
+                self.firewall.restore_backup(stale)
+            forged = json.loads(FirewallRules.backup_text(FirewallState()))
+            forged['rules'] = [self.bound_rule().to_record()]
+            with self.assertRaisesRegex(ValueError, 'invalid firewall rule'):
+                self.firewall.preview_backup(json.dumps(forged))

@@ -12,6 +12,7 @@ from ipaddress import ip_address, ip_network
 from logging import getLogger
 from math import ceil
 from pathlib import Path
+from shutil import copyfile
 from stat import S_ISDIR
 from tempfile import NamedTemporaryFile
 from threading import Event, Thread
@@ -55,6 +56,7 @@ from .reference_data import FILTER_KEY
 from .rule_lifetime import (
     PROCESS_ANCHOR,
     SESSION_ANCHOR,
+    SessionCheckError,
     process_anchor,
     session_anchor,
 )
@@ -88,6 +90,8 @@ MAX_BULK_RULES = 256
 MAX_EXPIRED_RULES = 200
 POLICY_CACHE_SETTLE_NS = 50_000_000
 BACKUP_FORMAT = 'gtksnitch-firewall'
+UNDO_SECTION = 'this_device'
+DAMAGED_POLICY_ERRORS = (ValueError, TypeError, AttributeError, KeyError, RecursionError)
 PROFILE_ID = re.compile(r'[0-9a-f]{32}')
 WIFI_CONNECTION_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 SHARED_PROFILE_LABEL = 'Shared rules only'
@@ -105,6 +109,10 @@ NOTIFY_VERDICTS = {'both': 'Allowed and blocked', 'allowed': 'Allowed', 'blocked
 
 class FirewallError(RuntimeError):
     pass
+
+
+class DamagedPolicyError(FirewallError):
+    """The saved rules exist but cannot be decoded."""
 
 
 def rule_endpoint_list(value, normalize):
@@ -497,6 +505,11 @@ class Rule:
         return self.action in LOCAL_RULE_ACTIONS or self.verify_executable or bool(self.lifetime_anchor or self.app_identity)
 
     @property
+    def instance_bound(self):
+        """Whether the rule belongs to a running process, login or listener on this device."""
+        return bool(self.lifetime_anchor or self.listener_cgroup or self.listener_unit)
+
+    @property
     def signature(self):
         program = f'@{self.app_identity}' if self.app_identity else self.executable
         return (self.backend, self.policy, self.address, program, self.protocol, self.port,
@@ -629,6 +642,7 @@ class FirewallState:
     management: managed_controls.ManagedControls = field(default_factory=managed_controls.ManagedControls)
     blocklist_exclusions: frozenset[str] = frozenset()
     recorded_match_counts: dict[str, int] = field(default_factory=dict, compare=False)
+    unchecked_rules: frozenset[str] = field(default=frozenset(), compare=False)
 
     @property
     def profile_rules(self):
@@ -841,7 +855,7 @@ def verify_guard_snapshot(rule):
 def update_listener_guard(rule, enabled):
     if not PROFILE_ID.fullmatch(rule.id):
         raise FirewallError('The listener rule has no saved identifier.')
-    service = f'gtksnitch-listener-{os.getuid()}-{rule.id}.service'
+    service = listener_guard_service(rule.id)
     if enabled:
         if not rule.listener_snapshot:
             raise FirewallError('Verify the socket unit before activating this rule.')
@@ -852,15 +866,23 @@ def update_listener_guard(rule, enabled):
                      str(LISTENER_GUARD_COMMAND), '--notify', '--expect-snapshot', rule.listener_snapshot,
                      *guard_arguments(rule)], privileged=True, timeout=45)
     else:
-        if not (manager := binary('systemctl')):
-            raise FirewallError('systemd is required to stop this listener block.')
-        try:
-            run_command([manager, '--system', 'stop', '--', service], privileged=True)
-        except FirewallError:
-            result = run_command([manager, '--system', 'show', '--property=LoadState', '--value', '--', service],
-                                 allowed=(0, 1))
-            if result.stdout.strip() != 'not-found':
-                raise
+        stop_listener_guard(service)
+
+
+def listener_guard_service(identifier):
+    return f'gtksnitch-listener-{os.getuid()}-{identifier}.service'
+
+
+def stop_listener_guard(service):
+    if not (manager := binary('systemctl')):
+        raise FirewallError('systemd is required to stop this listener block.')
+    try:
+        run_command([manager, '--system', 'stop', '--', service], privileged=True)
+    except FirewallError:
+        result = run_command([manager, '--system', 'show', '--property=LoadState', '--value', '--', service],
+                             allowed=(0, 1))
+        if result.stdout.strip() != 'not-found':
+            raise
 
 
 def systemd_socket_listeners(unit):
@@ -1297,6 +1319,76 @@ def opensnitch_rule_name(rule):
     return f"{'gtksnitch-0-priority-' if rule.priority else 'gtksnitch-'}{rule.id}"
 
 
+def readable_rule_records(text):
+    """Read whole rules from the start of a saved policy that is not valid JSON."""
+    records = []
+    if start := re.search(r'"rules":\s*\[', text):
+        decoder, separator, position = json.JSONDecoder(), re.compile(r'[\s,]*'), start.end()
+        try:
+            while True:
+                record, position = decoder.raw_decode(text, separator.match(text, position).end())
+                records.append(record)
+        except (ValueError, RecursionError):
+            pass
+    return records
+
+
+def salvage_policy(text):
+    """Return the valid parts of a damaged policy and the backends that may hold rules missing from it."""
+    everywhere = set(SUPPORTED_DURATIONS)
+    incomplete = set()
+    try:
+        records = json.loads(text)
+    except (ValueError, RecursionError):
+        records = None
+    if isinstance(records, list):
+        records = {'enabled': True, 'rules': records}
+    if not isinstance(records, dict) or not isinstance(records.get('rules'), list):
+        paused = re.match(r'\s*\{\s*"enabled":\s*false', text)
+        records = {'enabled': not paused, 'rules': readable_rule_records(text)}
+        incomplete |= everywhere
+    valid = {'enabled': records.get('enabled') is not False, 'rules': []}
+
+    def keep(name):
+        if name not in records:
+            return True
+        try:
+            FirewallRules.decode_policy({**valid, name: records[name]})
+        except DAMAGED_POLICY_ERRORS:
+            return False
+        valid[name] = records[name]
+        return True
+
+    # Without the profiles, groups and active profile, there is no telling which rules are in force.
+    kept = [keep(name) for name in ('profiles', 'active_profile', 'rule_groups')]
+    if not all(kept):
+        incomplete |= everywhere
+    profiles = valid['profiles'] = dict(valid.get('profiles', {}))
+    groups = valid['rule_groups'] = dict(valid.get('rule_groups', {}))
+    identifiers = set()
+    for record in records['rules']:
+        try:
+            rule = Rule(**record)
+            if not rule.id or rule.id in identifiers or rule.verify_executable and not rule.executable_sha256:
+                raise ValueError('Invalid rule')
+        except DAMAGED_POLICY_ERRORS:
+            backend = record.get('backend') if isinstance(record, dict) else None
+            incomplete |= {backend} if isinstance(backend, str) and backend in everywhere else everywhere
+            continue
+        identifiers.add(rule.id)
+        valid['rules'].append(record)
+        if rule.profile and rule.profile not in profiles:
+            profiles[rule.profile] = f'Recovered {rule.profile}'
+            incomplete |= everywhere
+        if rule.group and rule.group not in groups:
+            groups[rule.group] = {'name': f'Recovered {rule.group}'}
+            incomplete |= everywhere
+    for name in ('wifi', 'profile_modes', 'pause_until', 'insights_undo', 'insights_undo_history', 'expired_rules',
+                 'rule_subscriptions', 'blocklist_exclusions'):
+        keep(name)
+    return FirewallRules.decode_policy(valid), incomplete
+
+
 class FirewallRules(RuleTransfer, RuleSubscriptions):
     def __init__(self, opensnitch=None, path=None):
         root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
@@ -1414,9 +1506,15 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
 
     def match_lifetime(self, request):
         # read_policy verifies the saved instance before matching the requesting PID.
-        return self.match_prompt_rule(request, lambda rule: rule.duration == 'logout' or (
-            rule.duration == 'app-exit' and rule.lifetime_anchor.partition(':')[0] == str(request.pid)
-        ))
+        policy = self.read_policy()
+
+        def applies(rule):
+            if rule.duration == 'logout':
+                # A login that cannot be checked right now keeps blocking but grants nothing.
+                return rule.action == 'deny' or rule.id not in policy.unchecked_rules
+            return rule.duration == 'app-exit' and rule.lifetime_anchor.partition(':')[0] == str(request.pid)
+
+        return self.match_prompt_rule(request, applies, policy=policy)
 
     @staticmethod
     def app_hash_authorization(*, revoke=False, replace_old=False):
@@ -1537,8 +1635,8 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
             raise FirewallError('Administrator authorization was unavailable or denied.')
         return result.returncode == 0
 
-    def match_prompt_rule(self, request, predicate):
-        policy = self.read_policy()
+    def match_prompt_rule(self, request, predicate, *, policy=None):
+        policy = policy or self.read_policy()
         if not policy.enabled:
             return None
         rules = tuple(rule for rule in policy.profile_rules if predicate(rule))
@@ -1636,14 +1734,26 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
             state = self.load_policy()
         except FileNotFoundError:
             return FirewallState()
-        except (ValueError, OSError, TypeError) as error:
+        except DAMAGED_POLICY_ERRORS as error:
+            raise DamagedPolicyError(f'Could not read GTKSnitch rules: {error}') from error
+        except OSError as error:
             raise FirewallError(f'Could not read GTKSnitch rules: {error}') from error
+        reasons, unchecked = self.expiry_reasons(state.rules)
+        expired = {entry.id: entry for entry in state.expired_rules}
+        expired.update((rule.id, ExpiredRule.from_rule(rule, state.profiles, reasons[rule.id]))
+                       for rule in state.rules if rule.id in reasons)
+        archive = sorted(expired.values(), key=lambda rule: rule.sort_key, reverse=True)[:MAX_EXPIRED_RULES]
+        return replace(state, rules=tuple(rule for rule in state.rules if rule.id not in reasons),
+                       expired_rules=tuple(archive), unchecked_rules=unchecked)
+
+    def expiry_reasons(self, rules):
+        """Return why rules have ended, by rule ID, and the IDs of rules whose login could not be checked."""
         now = time()
-        current = []
+        reasons = {}
+        unchecked = set()
         lifetime_checks = {}
         listener_instances = {}
-        expired = {entry.id: entry for entry in state.expired_rules}
-        for rule in state.rules:
+        for rule in rules:
             reason = ''
             if rule.duration != 'always' and rule.boot != self.boot_id:
                 reason = 'boot'
@@ -1653,7 +1763,9 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
                 key = (rule.duration, rule.lifetime_anchor, rule.executable if rule.duration == 'app-exit' else '')
                 if key not in lifetime_checks:
                     lifetime_checks[key] = self.lifetime_is_active(rule)
-                if not lifetime_checks[key]:
+                if lifetime_checks[key] is None:
+                    unchecked.add(rule.id)
+                elif not lifetime_checks[key]:
                     reason = 'process' if rule.duration == 'app-exit' else 'session'
             elif rule.listener_cgroup:
                 if rule.listener_cgroup not in listener_instances:
@@ -1661,23 +1773,27 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
                 if not rule.listener_cgroup_id or listener_instances[rule.listener_cgroup] != rule.listener_cgroup_id:
                     reason = 'listener'
             if reason:
-                expired[rule.id] = ExpiredRule.from_rule(rule, state.profiles, reason)
-            else:
-                current.append(rule)
-        archive = sorted(expired.values(), key=lambda rule: rule.sort_key, reverse=True)[:MAX_EXPIRED_RULES]
-        return replace(state, rules=tuple(current), expired_rules=tuple(archive))
+                reasons[rule.id] = reason
+        return reasons, frozenset(unchecked)
 
     @staticmethod
     def lifetime_is_active(rule):
+        """Return whether the rule's process or login is still open, or None if that could not be checked."""
         uid = os.getuid()
         owner, _, _ = rule.lifetime_anchor.partition(':')
-        actual = (process_anchor(int(owner), rule.executable, uid) if rule.duration == 'app-exit'
-                  else session_anchor(uid, owner))
+        try:
+            actual = (process_anchor(int(owner), rule.executable, uid) if rule.duration == 'app-exit'
+                      else session_anchor(uid, owner))
+        except SessionCheckError:
+            return None
         return actual == rule.lifetime_anchor
 
     @classmethod
     def require_live_lifetime(cls, rule):
-        if rule.lifetime_anchor and not cls.lifetime_is_active(rule):
+        active = cls.lifetime_is_active(rule) if rule.lifetime_anchor else True
+        if active is None:
+            raise FirewallError('The login session for this decision could not be checked. Try again.')
+        if not active:
             raise FirewallError('The process or login session for this decision is no longer available.')
 
     @staticmethod
@@ -1879,16 +1995,63 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
         return identifier
 
     @property
+    def damaged_policy_path(self):
+        return self.path.with_name('firewall-rules-damaged.json')
+
+    def read_replaceable_policy(self):
+        """Read the policy for a change that replaces every rule, recovering what a damaged file still holds."""
+        try:
+            return self.read_policy()
+        except DamagedPolicyError:
+            state, incomplete = salvage_policy(self.path.read_bytes().decode('utf-8', 'replace'))
+        # The damaged file stays in place until every untracked rule is gone, so a failure can be retried.
+        with self.stage_state(state):
+            self.remove_untracked_rules(state, incomplete)
+            copyfile(self.path, self.damaged_policy_path)
+            self.damaged_policy_path.chmod(0o600)
+        return self.read_policy()
+
+    def remove_untracked_rules(self, state, backends):
+        ended, _ = self.expiry_reasons(state.rules)
+        active = [rule for rule in state.profile_rules
+                  if rule.id not in ended and (state.enabled or not rule.profile)]
+        if 'opensnitch' in backends and self.opensnitch is not None:
+            if self.opensnitch.available():
+                self.opensnitch.remove_unlisted({opensnitch_rule_name(rule) for rule in active
+                                                 if rule.backend == 'opensnitch' and not rule.handled_locally})
+            elif binary('opensnitchd'):
+                raise FirewallError('The saved rules are damaged. Connect the OpenSnitch daemon to GTKSnitch, '
+                                    'then try again so its rules can be found.')
+        if 'listener-guard' in backends and (systemctl := binary('systemctl')):
+            prefix = listener_guard_service('')
+            units = run_command([systemctl, '--system', 'list-units', '--all', '--plain', '--no-legend',
+                                 f'{prefix.removesuffix(".service")}*']).stdout
+            tracked = {listener_guard_service(rule.id) for rule in active if rule.listener_unit}
+            for service in (line.split()[0] for line in units.splitlines() if line.strip()):
+                if service not in tracked:
+                    stop_listener_guard(service)
+        if 'nftables' in backends and binary('nft') and (binary('pkexec') or self.is_root):
+            if any(rule.backend == 'nftables' for rule in active):
+                self.replace_nft_profile(active, enabled=state.enabled)
+            else:
+                run_nft(f'destroy table inet gtksnitch_{os.getuid()}\n')
+
+    @property
     def undo_backup_path(self):
         return self.path.with_name('firewall-before-restore.json')
 
     @staticmethod
-    def backup_text(state):
-        rules = [rule for rule in state.rules if not (
-            rule.blocklist or rule.lifetime_anchor or rule.listener_cgroup or rule.listener_unit)]
+    def backup_text(state, *, undo=False):
+        rules = [rule for rule in state.rules if not (rule.blocklist or rule.instance_bound)]
         record = replace(state, enabled=state.enabled or bool(state.pause_until),
                          pause_until=0, insights_undo_history=(), expired_rules=(), rule_subscriptions={},
                          blocklist_exclusions=frozenset()).to_record(rules=rules)
+        if undo:
+            # These only make sense on this device, so portable backups leave them out.
+            record[UNDO_SECTION] = {
+                'rules': [rule.to_record() for rule in state.rules if rule.instance_bound],
+                'rule_subscriptions': {key: asdict(value) for key, value in state.rule_subscriptions.items()},
+            }
         payload = json.dumps({'format': BACKUP_FORMAT, 'version': 1, **record}, indent=2) + '\n'
         if len(payload) > MAX_BACKUP_BYTES:
             raise FirewallError('The firewall backup exceeds 16 MiB.')
@@ -1919,17 +2082,27 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
             records.pop('expired_rules', None)
             records.pop('rule_subscriptions', None)
             records.pop('blocklist_exclusions', None)
+            device = records.pop(UNDO_SECTION, None)
+            bound = set()
+            if device is not None:
+                if payload != self.read_undo_backup():
+                    raise ValueError('This undo copy is out of date. Choose Undo Last Restore again.')
+                bound = {record['id'] for record in device['rules']}
+                records['rules'] = [*records['rules'], *device['rules']]
+                records['rule_subscriptions'] = device['rule_subscriptions']
             state = self.decode_policy(records)
-        except TypeError as error:
+        except (TypeError, KeyError) as error:
             raise ValueError('The backup contains invalid firewall settings or rules.') from error
-        if any(rule.blocklist or rule.lifetime_anchor or rule.listener_cgroup or rule.listener_unit
+        if any(rule.blocklist or rule.instance_bound != (rule.id in bound)
                or (rule.asn is not None and not rule.prefixes)
                for rule in state.rules):
             raise ValueError('The backup contains an invalid firewall rule.')
-        now = time()
-        usable = tuple(replace(rule, boot=self.boot_id) if rule.duration in SECONDS else rule
-                       for rule in state.rules if (rule.expires_at is None or rule.expires_at > now)
-                       and (rule.duration != 'boot' or rule.boot == self.boot_id))
+        ended, _ = self.expiry_reasons(replace(rule, boot=self.boot_id)
+                                       if rule.duration in SECONDS and rule.id not in bound else rule
+                                       for rule in state.rules)
+        usable = tuple(self.reactivated_rule(rule) if rule.id in bound
+                       else replace(rule, boot=self.boot_id) if rule.duration in SECONDS else rule
+                       for rule in state.rules if rule.id not in ended)
         scopes = {}
         for rule in usable:
             by_profile = scopes.setdefault(rule.signature, {})
@@ -1940,6 +2113,18 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
                 raise ValueError('The backup contains overlapping rules for the same scope.')
             by_profile.setdefault(rule.profile, []).append(rule)
         return replace(state, rules=tuple(rule.with_dns_question_guard() for rule in usable)), len(state.rules) - len(usable)
+
+    @staticmethod
+    def reactivated_rule(rule):
+        """Turn off a listener rule that needs a new check, so it cannot make the whole undo fail."""
+        if rule.listener_unit:
+            return replace(rule, disabled=True)
+        if rule.listener_invocation and not rule.disabled:
+            try:
+                bind_listener_rule(rule)
+            except FirewallError:
+                return replace(rule, disabled=True)
+        return rule
 
     def preview_backup(self, payload):
         state, skipped = self.decode_backup(payload)
@@ -1954,25 +2139,27 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
                 wifi_verified = False
         return {'rules': len(state.rules), 'profiles': sorted(state.profiles.values(), key=str.casefold),
                 'active': state.profiles.get(state.active_profile, SHARED_PROFILE_LABEL), 'enabled': state.enabled,
-                'skipped': skipped, 'missing_wifi': missing_wifi, 'wifi_verified': wifi_verified}
+                'skipped': skipped, 'turned_off': sum(rule.instance_bound and rule.disabled for rule in state.rules),
+                'missing_wifi': missing_wifi, 'wifi_verified': wifi_verified}
 
     def restore_backup(self, payload):
         with self.transaction(editing=('rules', 'settings')):
-            before = self.read_policy()
             imported, _ = self.decode_backup(payload)
+            before = self.read_replaceable_policy()
             blocklists = tuple(rule for rule in before.rules if rule.blocklist)
             if {rule.id for rule in imported.rules} & {rule.id for rule in blocklists}:
                 raise ValueError('A backup rule has the same identifier as an installed blocklist.')
             after = replace(imported, rules=(*imported.rules, *blocklists),
                             insights_undo_history=before.insights_undo_history, expired_rules=before.expired_rules,
                             blocklist_exclusions=before.blocklist_exclusions,
-                            rule_subscriptions={key: value for key, value in before.rule_subscriptions.items()
-                                                if key in imported.rule_groups})
+                            rule_subscriptions=imported.rule_subscriptions if UNDO_SECTION in json.loads(payload)
+                            else {key: value for key, value in before.rule_subscriptions.items()
+                                  if key in imported.rule_groups})
             try:
                 previous_undo = self.undo_backup_path.read_text(encoding='utf-8')
             except FileNotFoundError:
                 previous_undo = None
-            self.write_undo_backup(self.backup_text(before))
+            self.write_undo_backup(self.backup_text(before, undo=True))
             try:
                 self.restore_policy(before, after)
             except (FirewallError, OSError):
@@ -2661,13 +2848,14 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
 
     def reset(self):
         with self.transaction(editing=('rules', 'settings')):
-            state = self.read_policy()
+            state = self.read_replaceable_policy()
             rules = state.rules
             if (not rules and not state.insights_undo_history and not state.expired_rules and state.enabled
                     and not state.blocklist_exclusions
                     and not state.profiles and not state.rule_groups and state.wifi == WifiProfileSettings()):
                 self.clear_rule_usage()
                 self.network_history_path.unlink(missing_ok=True)
+                self.damaged_policy_path.unlink(missing_ok=True)
                 self.app_hash_watches.reset()
                 return 0
             removed = 0
@@ -2686,6 +2874,7 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
                 raise FirewallError(f'Reset stopped after removing {removed} rules. {error}') from error
             self.clear_rule_usage()
             self.network_history_path.unlink(missing_ok=True)
+            self.damaged_policy_path.unlink(missing_ok=True)
             self.app_hash_watches.reset()
             return removed
 

@@ -13,6 +13,10 @@ LOGIN_MANAGER = '/org/freedesktop/login1'
 SESSION_PREFIX = f'{LOGIN_MANAGER}/session/'
 
 
+class SessionCheckError(Exception):
+    """logind did not answer, so the session may still be open."""
+
+
 @contextmanager
 def watch_process(pid):
     """Yield a liveness check tied to one kernel process, or None if unavailable."""
@@ -68,6 +72,7 @@ def process_anchor(pid, executable, uid, *, proc=Path('/proc')):
 
 
 def session_anchor(uid, session=None):
+    """Identify an open graphical login, or return '' when logind reports none."""
     # The host helper can run without XDG_SESSION_ID. logind supplies the user's
     # primary graphical session even for a helper started by the user bus.
     from gi.repository import Gio, GLib
@@ -94,6 +99,7 @@ def session_anchor(uid, session=None):
                 and properties.get('State') in ('active', 'online')
                 and (started := properties.get('TimestampMonotonic', 0)) > 0):
             return f'{session}:{started}'
-    except GLib.Error:
-        pass
+    except GLib.Error as error:
+        if not error.matches(Gio.DBusError.quark(), Gio.DBusError.UNKNOWN_OBJECT):
+            raise SessionCheckError(error.message) from error
     return ''

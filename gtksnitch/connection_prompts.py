@@ -18,7 +18,7 @@ from .connection_modes import (
 from .firewall import Rule
 from .hostnames import normalized_host
 from .processes import read_link, socket_unit
-from .rule_lifetime import process_anchor, session_anchor
+from .rule_lifetime import SessionCheckError, process_anchor, session_anchor
 
 PROMPT_SECONDS = 20
 UI_LEASE_SECONDS = 3
@@ -266,8 +266,12 @@ class ConnectionPrompts:
         uid = os.getuid()
         request = request.with_process_context(uid)
         if request.executable and not (request.identity_warning or request.hostname_review):
+            try:
+                logout_anchor = session_anchor(uid)
+            except SessionCheckError:
+                logout_anchor = ''
             request = replace(request, app_anchor=process_anchor(request.pid, request.executable, uid),
-                              logout_anchor=session_anchor(uid))
+                              logout_anchor=logout_anchor)
         with self.lock:
             now = monotonic()
             self.remove_inactive(now)

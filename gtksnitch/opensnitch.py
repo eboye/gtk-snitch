@@ -513,13 +513,23 @@ class OpenSnitch:
             return self.channel is not None and self.running
 
     def change(self, rule, remove=False, *, enabled=True, seconds=None):
+        self.send_rule(rule_message(rule, self.messages, enabled=enabled, seconds=seconds), remove)
+
+    def remove_unlisted(self, listed):
+        """Remove the daemon's GTKSnitch rules whose names are not listed."""
+        with self.lock:
+            unlisted = sorted(name for name in self.daemon_rules or ()
+                              if name.startswith('gtksnitch-') and name not in listed)
+        for name in unlisted:
+            self.send_rule(self.messages['Rule'](name=name), True)
+
+    def send_rule(self, native_rule, remove):
         with self.lock:
             if self.channel is None or not self.running:
                 raise FirewallError('Connect the active OpenSnitch daemon to GTKSnitch first.')
             identifier = next(self.ids)
             ready = Event()
             response = []
-            native_rule = rule_message(rule, self.messages, enabled=enabled, seconds=seconds)
             notification = self.messages['Notification'](id=identifier, type=9 if remove else 10, rules=[native_rule])
             self.pending[identifier] = response, ready
             self.channel.put(notification.SerializeToString())
@@ -528,6 +538,9 @@ class OpenSnitch:
                 raise FirewallError('OpenSnitch did not acknowledge the change. Check its active rules.')
             if response[0].code:
                 raise FirewallError(response[0].data or 'OpenSnitch rejected the rule.')
+            with self.lock:
+                names = self.daemon_rules or frozenset()
+                self.daemon_rules = names - {native_rule.name} if remove else names | {native_rule.name}
         finally:
             with self.lock:
                 self.pending.pop(identifier, None)

@@ -140,3 +140,43 @@ class RuleLifetimeTests(TestCase):
             self.assertEqual(session_anchor(1001, '_34'), '')
             session['State'] = 'closing'
             self.assertEqual(session_anchor(1000, '_34'), '')
+
+    def test_unanswered_login_check_keeps_the_rule_without_granting_access(self):
+        from gtksnitch.rule_lifetime import SessionCheckError
+
+        prompt = replace(self.prompt, logout_anchor=self.session)
+        other = replace(prompt, port=80)
+        with patch('gtksnitch.firewall.session_anchor', return_value=self.session) as verify:
+            allow = self.firewall.change(prompt.rule('allow', 'logout'))
+            block = self.firewall.change(other.rule('deny', 'logout'))
+            verify.side_effect = SessionCheckError('timed out')
+            # Saving anything used to write the rules back without the ones it could not check.
+            self.firewall.create_profile('Home')
+            policy = self.firewall.read_policy()
+            self.assertEqual((policy.rules, policy.expired_rules), ((allow, block), ()))
+            self.assertIsNone(self.firewall.match_lifetime(prompt))
+            self.assertEqual(self.firewall.match_lifetime(other), block)
+            with self.assertRaisesRegex(FirewallError, 'could not be checked'):
+                self.firewall.change(replace(prompt, port=81).rule('allow', 'logout'))
+            verify.side_effect = None
+            self.assertEqual(self.firewall.match_lifetime(prompt), allow)
+            verify.return_value = ''
+            self.assertEqual(self.firewall.list_rules(), [])
+
+    def test_only_a_missing_session_counts_as_logged_out(self):
+        from gi.repository import Gio, GLib
+
+        from gtksnitch.rule_lifetime import SessionCheckError, session_anchor
+
+        bus = Mock()
+        with patch.object(Gio, 'bus_get_sync', return_value=bus) as connect:
+            bus.call_sync.side_effect = GLib.Error.new_literal(Gio.DBusError.quark(), 'gone', Gio.DBusError.UNKNOWN_OBJECT)
+            self.assertEqual(session_anchor(1000, '_34'), '')
+            for domain, code in ((Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT),
+                                 (Gio.DBusError.quark(), Gio.DBusError.SERVICE_UNKNOWN)):
+                bus.call_sync.side_effect = GLib.Error.new_literal(domain, 'unavailable', code)
+                with self.assertRaises(SessionCheckError):
+                    session_anchor(1000, '_34')
+            connect.side_effect = GLib.Error.new_literal(Gio.io_error_quark(), 'closed', Gio.IOErrorEnum.CLOSED)
+            with self.assertRaises(SessionCheckError):
+                session_anchor(1000, '_34')
