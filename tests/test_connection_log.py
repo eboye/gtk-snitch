@@ -1,7 +1,7 @@
 from dataclasses import replace
 from unittest import TestCase
 
-from gtksnitch.connection_log import log_page
+from gtksnitch.connection_log import LogReader, log_page
 from gtksnitch.filters import ConnectionFilters, FromNow
 from gtksnitch.live import TrafficBucket, parse_sockets
 from gtksnitch.traffic_range import TrafficRange
@@ -104,3 +104,32 @@ class ConnectionLogTests(TestCase):
         for hostname in ('service.example', 'reverse.example'):
             self.assertEqual(ConnectionFilters(query=f'hostname:{hostname}').apply((reported,)), [])
         self.assertEqual(ConnectionFilters(query='hostname:recorded.example').apply((reported,)), [reported])
+
+    def scan(self, reader, history, query):
+        steps = reader.steps(history, ConnectionFilters(), query=query)
+        examined = 0
+        while True:
+            try:
+                next(steps)
+            except StopIteration as finished:
+                return examined, finished.value
+            examined += 1
+
+    def test_repeated_search_only_reads_new_samples(self):
+        reader = LogReader()
+        examined, page = self.scan(reader, self.samples, 'nothing-matches')
+        self.assertEqual((examined, page), (3, ([], False)))
+        fresh = replace(self.second, sampled_at=40, ended_at=108)
+        self.assertEqual(self.scan(reader, [*self.samples, fresh], 'nothing-matches'), (1, ([], False)))
+        # A different search has to look at every sample again.
+        examined, (entries, _) = self.scan(reader, [*self.samples, fresh], 'process:Sync')
+        self.assertEqual((examined, [entry.kind for entry in entries]), (4, ['reject']))
+        self.assertEqual(self.scan(reader, [*self.samples, fresh], 'process:Sync')[1][0], entries)
+
+    def test_paging_back_does_not_mark_newer_samples_as_empty(self):
+        reader = LogReader()
+        _, (newest, _) = self.scan(reader, self.samples, '')
+        steps = reader.steps(self.samples, ConnectionFilters(), before=newest[-1].order)
+        while next(steps, 'done') != 'done':
+            pass
+        self.assertEqual(self.scan(reader, self.samples, '')[1][0], newest)

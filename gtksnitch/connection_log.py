@@ -7,6 +7,7 @@ from .filters import matches_search, search_terms
 from .live import HIDDEN_CONNECTION
 
 LOG_PAGE_SIZE = 150
+STEP_ENTRIES = 100
 DENIAL_WINDOW_SECONDS = 86_400
 
 
@@ -79,65 +80,98 @@ class LogEntry:
         return self.timestamp, self.kind, key
 
 
-def log_page(history, filters, *, selection=None, from_now=None, traced_keys=(), review_keys=(), connection_key=None, before=None,
-             limit=LOG_PAGE_SIZE, hide=None, query='', denials=None):
-    samples = {sample.sampled_at: sample for sample in history}
-    selected = {sample.sampled_at: sample for sample in selection.samples} if selection is not None else {}
-    samples.update(selected)
-    terms = (*search_terms(filters.query), *search_terms(query))
+def log_page(history, filters, **options):
+    steps = LogReader().steps(history, filters, **options)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as finished:
+            return finished.value
 
-    def events(sample):
-        show_sample = selection is None or sample.sampled_at in selected
-        for row in sample.events:
-            if denials is not None and not matches_denial(row, *denials):
-                continue
-            if (connection_key is not None and row.key != connection_key) or (hide is not None and hide(row)):
-                continue
-            if timestamp := row.event_time:
-                if selection is None or selection.start < timestamp <= selection.end:
-                    kind = row.observed_verdict or ('closed' if row.state == 'Closed' else 'observed')
-                    yield LogEntry(row, timestamp, kind, 0, timestamp, False)
-            elif show_sample:
-                yield LogEntry(row, sample.ended_at, 'observed', sample.sampled_at, sample.started_at, sample.archived)
-        if show_sample and denials is None:
-            for row in sample.rows:
-                if row.key == HIDDEN_CONNECTION.key or (hide is not None and hide(row)):
-                    continue
-                if connection_key is not None and row.key != connection_key:
-                    continue
-                upload, download = sample.deltas[row.key]
-                if upload or download:
-                    yield LogEntry(row, sample.ended_at, 'transfer', sample.sampled_at, sample.started_at,
-                                   sample.archived, upload, download)
 
-    def newest_possible(sample):
-        return max(sample.ended_at, max((row.event_time for row in sample.events), default=0))
+class LogReader:
+    """Read log pages in steps. Repeated reads skip samples that had no matching entries."""
 
-    newest = []
-    seen = set()
-    ordered = sorted(((newest_possible(sample), sample) for sample in samples.values()),
-                     key=lambda pair: pair[0], reverse=True)
-    for ceiling, sample in ordered:
-        if len(newest) > limit and ceiling < newest[0][0][0]:
-            break
-        for entry in events(sample):
-            row, order = entry.connection, entry.order
-            if (before is not None and order >= before) or order in seen:
-                continue
-            if from_now is not None:
-                if not row.observed_verdict and sample.sampled_at <= from_now.sampled_after:
-                    continue
-                if not from_now.apply((row,)):
-                    continue
-            if not filters.matches(row, sample.activity, sample.sampled_at, traced_keys=traced_keys, review_keys=review_keys):
-                continue
-            if terms and not matches_search(row, terms):
-                continue
-            seen.add(order)
-            if len(newest) <= limit:
-                heappush(newest, (order, entry))
-            elif order > newest[0][0]:
-                heapreplace(newest, (order, entry))
+    def __init__(self):
+        self.scope = None
+        self.selection = None
+        self.unmatched = {}
 
-    entries = [entry for _, entry in sorted(newest)]
-    return entries[-limit:], len(entries) > limit
+    def steps(self, history, filters, *, selection=None, from_now=None, traced_keys=(), review_keys=(),
+              connection_key=None, before=None, limit=LOG_PAGE_SIZE, hide=None, hide_rules=(), query='', denials=None):
+        samples = {sample.sampled_at: sample for sample in history}
+        selected = {sample.sampled_at: sample for sample in selection.samples} if selection is not None else {}
+        samples.update(selected)
+        scope = filters, from_now, traced_keys, review_keys, connection_key, hide_rules, query, denials
+        if scope != self.scope or selection is not self.selection:
+            self.scope, self.selection, self.unmatched = scope, selection, {}
+        else:
+            # Hold the skipped samples so that their identities cannot be reused.
+            self.unmatched = {id(sample): sample for sample in samples.values() if id(sample) in self.unmatched}
+        unmatched = self.unmatched
+        terms = (*search_terms(filters.query), *search_terms(query))
+
+        def events(sample):
+            show_sample = selection is None or sample.sampled_at in selected
+            for row in sample.events:
+                if denials is not None and not matches_denial(row, *denials):
+                    continue
+                if (connection_key is not None and row.key != connection_key) or (hide is not None and hide(row)):
+                    continue
+                if timestamp := row.event_time:
+                    if selection is None or selection.start < timestamp <= selection.end:
+                        kind = row.observed_verdict or ('closed' if row.state == 'Closed' else 'observed')
+                        yield LogEntry(row, timestamp, kind, 0, timestamp, False)
+                elif show_sample:
+                    yield LogEntry(row, sample.ended_at, 'observed', sample.sampled_at, sample.started_at, sample.archived)
+            if show_sample and denials is None:
+                for row in sample.rows:
+                    if row.key == HIDDEN_CONNECTION.key or (hide is not None and hide(row)):
+                        continue
+                    if connection_key is not None and row.key != connection_key:
+                        continue
+                    upload, download = sample.deltas[row.key]
+                    if upload or download:
+                        yield LogEntry(row, sample.ended_at, 'transfer', sample.sampled_at, sample.started_at,
+                                       sample.archived, upload, download)
+
+        def newest_possible(sample):
+            return max(sample.ended_at, max((row.event_time for row in sample.events), default=0))
+
+        newest = []
+        seen = set()
+        ordered = sorted(((newest_possible(sample), sample) for sample in samples.values()
+                          if id(sample) not in unmatched), key=lambda pair: pair[0], reverse=True)
+        for ceiling, sample in ordered:
+            if len(newest) > limit and ceiling < newest[0][0][0]:
+                break
+            empty = True
+            for index, entry in enumerate(events(sample), 1):
+                if index % STEP_ENTRIES == 0:
+                    yield
+                row, order = entry.connection, entry.order
+                if (before is not None and order >= before) or order in seen:
+                    empty = False  # Another page or sample can still show this entry.
+                    continue
+                if from_now is not None:
+                    if not row.observed_verdict and sample.sampled_at <= from_now.sampled_after:
+                        continue
+                    if not from_now.apply((row,)):
+                        continue
+                if not filters.matches(row, sample.activity, sample.sampled_at,
+                                       traced_keys=traced_keys, review_keys=review_keys):
+                    continue
+                if terms and not matches_search(row, terms):
+                    continue
+                empty = False
+                seen.add(order)
+                if len(newest) <= limit:
+                    heappush(newest, (order, entry))
+                elif order > newest[0][0]:
+                    heapreplace(newest, (order, entry))
+            if empty:
+                unmatched[id(sample)] = sample
+            yield
+
+        entries = [entry for _, entry in sorted(newest)]
+        return entries[-limit:], len(entries) > limit

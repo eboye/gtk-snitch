@@ -1,12 +1,15 @@
 from datetime import datetime
 
-from gi.repository import Gdk, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
 from .connection_badges import state_badge
 from .connection_groups import connection_hostname
 from .connection_log import LogScrollPosition
+from .idle_work import IdleWork
 from .traffic_chart import format_sample_interval, format_transfer
 from .ui import EmptyState, icon_button, vertical_scroll
+
+SEARCH_PROGRESS_DELAY_MS = 150
 
 
 def caption(text, *styles):
@@ -81,6 +84,8 @@ class ConnectionLog(Gtk.Box):
         self.denials = None
         self.entries = []
         self.rows = {}
+        self.reading = None
+        self.progress_timer = 0
         self.older = navigation_button('go-previous-symbolic', 'Earlier log entries', self.go_older)
         self.newer = navigation_button('go-next-symbolic', 'Later log entries', self.go_newer)
         self.follow = Gtk.ToggleButton(label='Follow', active=position is None)
@@ -91,9 +96,11 @@ class ConnectionLog(Gtk.Box):
         self.selection_mode.connect('toggled', self.toggle_selection_mode)
         title = caption('Connection Log', 'ledger-title')
         title.set_hexpand(True)
+        self.spinner = Adw.Spinner(visible=False, tooltip_text='Searching recorded connections')
+        self.spinner.update_property([Gtk.AccessibleProperty.LABEL], ['Searching recorded connections'])
         toolbar = Gtk.Box(spacing=5)
         toolbar.add_css_class('ledger-toolbar')
-        for child in (title, self.older, self.newer, self.follow, self.selection_mode):
+        for child in (title, self.spinner, self.older, self.newer, self.follow, self.selection_mode):
             toolbar.append(child)
         self.append(toolbar)
         self.search = Gtk.SearchEntry(placeholder_text='Search recorded connections', width_chars=12,
@@ -207,7 +214,9 @@ class ConnectionLog(Gtk.Box):
         self.pending_position = None
         self.cursors.clear()
         self.update_empty_state()
-        self.reload()
+        self.reload(self.forget_empty_position)
+
+    def forget_empty_position(self):
         if not self.entries:
             self.save_position(None)
 
@@ -239,13 +248,15 @@ class ConnectionLog(Gtk.Box):
         context_changed = self.context != context
         self.context = context
         if self.pending_position is not None:
-            if self.history_ready and not self.restore_scheduled:
+            if self.history_ready and not self.restore_scheduled and self.reading is None:
                 self.restore_page()
             return
         if context_changed:
             self.cursors.clear()
-        if context_changed or self.follow.get_active():
+        if context_changed:
             self.reload()
+        elif self.follow.get_active() and self.reading is None:
+            self.reload(quiet=True)
 
     def toggle_follow(self, _button):
         self.pending_position = None
@@ -300,7 +311,11 @@ class ConnectionLog(Gtk.Box):
     def restore_page(self):
         position = self.pending_position
         self.cursors[:] = [position.before]
-        self.reload()
+        self.reload(self.restore_page_position)
+
+    def restore_page_position(self):
+        if self.pending_position is None:
+            return
         if not self.entries:
             self.follow.set_active(True)
             return
@@ -329,9 +344,46 @@ class ConnectionLog(Gtk.Box):
         self.pending_position = None
         return self.remember_position()
 
-    def reload(self):
+    def reload(self, finished=None, *, quiet=False):
+        self.cancel_reading()
         before = self.cursors[-1] if self.cursors else None
-        entries, older = self.read_page(before, self.search_query)
+
+        def done(page):
+            self.stop_progress()
+            self.show_page(*page)
+            if finished is not None:
+                finished()
+
+        reading = IdleWork(self.read_page(before, self.search_query), done, immediate=True)
+        if reading.running:
+            self.reading = reading
+            if quiet:
+                return
+            # The entries on screen belong to the previous page.
+            self.older.set_sensitive(False)
+            self.newer.set_sensitive(False)
+            self.progress_timer = GLib.timeout_add(SEARCH_PROGRESS_DELAY_MS, self.show_progress)
+
+    def cancel_reading(self):
+        if self.reading is not None:
+            self.reading.cancel()
+        self.stop_progress()
+
+    def show_progress(self):
+        self.progress_timer = 0
+        self.spinner.set_visible(True)
+        self.list.set_opacity(.5)
+        return GLib.SOURCE_REMOVE
+
+    def stop_progress(self):
+        self.reading = None
+        if self.progress_timer:
+            GLib.source_remove(self.progress_timer)
+            self.progress_timer = 0
+        self.spinner.set_visible(False)
+        self.list.set_opacity(1)
+
+    def show_page(self, entries, older):
         self.older.set_sensitive(older)
         self.newer.set_sensitive(bool(self.cursors))
         if self.entries == entries:

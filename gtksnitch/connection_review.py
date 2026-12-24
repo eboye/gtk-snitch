@@ -2,7 +2,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from ipaddress import ip_address
-from itertools import chain
+from itertools import chain, islice
 
 from .connection_groups import group_path, registrable_domain
 from .connections import Connection
@@ -10,6 +10,7 @@ from .firewall_activity import verified_programs
 from .hostnames import normalized_host
 
 REVIEW_LIMIT = 500
+RESTORE_BATCH = 100
 
 
 def review_key(row, *, legacy=False):
@@ -101,12 +102,16 @@ class ConnectionReview:
     def __init__(self, limit=REVIEW_LIMIT):
         self.limit = limit
         self.items = {}
+        self.restoring_names = None
 
     def observe(self, rows, timestamp, *, dismissed=(), restoring=False):
         first_seen = {}
         if not restoring:
             rows = tuple(rows)
             first_seen = self.withdraw_socket_names(rows, timestamp)
+            if self.restoring_names is not None:
+                self.restoring_names.update((identity, bool(row.observed_host)) for row in rows
+                                            if (identity := review_socket_identity(row)) is not None)
         for row in rows:
             if row.observed_verdict and not row.review_mode:
                 continue
@@ -144,9 +149,14 @@ class ConnectionReview:
         return first_seen
 
     def restore(self, samples, *, dismissed=()):
+        for _ in self.restore_steps(samples, dismissed=dismissed):
+            pass
+
+    def restore_steps(self, samples, *, dismissed=()):
         # Restore newest first to keep the inbox bounded. Remember each socket's
         # latest evidence so an older snapshot cannot bring back a withdrawn name.
-        latest_names = {}
+        # Live snapshots can arrive between steps and update this evidence.
+        self.restoring_names = latest_names = {}
         for item in sorted(self.items.values(), key=lambda item: item.last_seen, reverse=True):
             if (identity := review_socket_identity(item.connection)) is not None:
                 latest_names.setdefault(identity, bool(item.connection.observed_host))
@@ -158,9 +168,14 @@ class ConnectionReview:
                     return replace(row, observed_host='')
             return row
 
-        for sample in reversed(samples):
-            rows = map(restore_row, chain(sample.events, sample.rows))
-            self.observe(rows, sample.ended_at, dismissed=dismissed, restoring=True)
+        try:
+            for sample in reversed(samples):
+                rows = map(restore_row, chain(sample.events, sample.rows))
+                while batch := tuple(islice(rows, RESTORE_BATCH)):
+                    self.observe(batch, sample.ended_at, dismissed=dismissed, restoring=True)
+                    yield
+        finally:
+            self.restoring_names = None
 
     def pending(self, cutoff, match_rule, dismissed=()):
         for key, item in list(self.items.items()):

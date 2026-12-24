@@ -34,8 +34,8 @@ PIN_NAMES = {
 }
 
 
-def firewall_transaction(targets, *, mode, port=0):
-    lines = [f'destroy table inet {TABLE}']
+def firewall_transaction(targets, *, mode, port=0, keep_existing=False):
+    lines = [] if keep_existing else [f'destroy table inet {TABLE}']
     if mode == 'clear':
         return '\n'.join(lines) + '\n'
     if mode == 'gate':
@@ -51,12 +51,12 @@ def firewall_transaction(targets, *, mode, port=0):
     return '\n'.join([*lines, ' }', '}', ''])
 
 
-def install_firewall(targets, *, mode, port=0):
+def install_firewall(targets, *, mode, port=0, keep_existing=False):
     executable = which('nft', path='/usr/sbin:/usr/bin:/sbin:/bin')
     if not executable or not trusted_path(Path(executable).resolve()):
         raise ValueError('The TLS relay requires a trusted nft executable.')
-    subprocess.run([executable, '-f', '-'], input=firewall_transaction(targets, mode=mode, port=port),
-                   text=True, check=True, timeout=10)
+    script = firewall_transaction(targets, mode=mode, port=port, keep_existing=keep_existing)
+    subprocess.run([executable, '-f', '-'], input=script, text=True, check=True, timeout=10)
 
 
 def protected_targets(policy):
@@ -108,11 +108,32 @@ def previous_targets(journal):
     return targets
 
 
+def read_guarded_policy(config, journal):
+    try:
+        return read_policy(config)
+    except Exception as error:
+        # A restart clears the firewall table. The gate record still names the endpoints to block.
+        targets = previous_targets(journal)
+        if not targets:
+            raise
+        install_firewall(targets, mode='gate')
+        raise ValueError(f'The TLS relay policy cannot be used. The endpoints it protected before stay blocked. '
+                         f'{error}') from error
+
+
 def place_gate(policy, journal):
-    targets = previous_targets(journal) | protected_targets(policy)
-    # Persist the union before either generation's kernel protection can change.
-    write_json(journal, sorted(targets))
-    install_firewall(targets, mode='gate')
+    targets = protected_targets(policy)
+    try:
+        targets = targets | previous_targets(journal)
+    except Exception as error:
+        # Block the current endpoints without releasing the ones only the damaged record names.
+        install_firewall(targets, mode='gate', keep_existing=True)
+        raise ValueError(f'The TLS relay gate record {journal} cannot be read. {error}') from error
+    try:
+        # Persist the union before either generation's kernel protection can change.
+        write_json(journal, sorted(targets))
+    finally:
+        install_firewall(targets, mode='gate')
     return targets
 
 
@@ -249,9 +270,9 @@ def main():
                 install_firewall((), mode='clear')
                 journal.unlink(missing_ok=True)
             elif args.action == 'gate':
-                place_gate(read_policy(CONFIG), journal)
+                place_gate(read_guarded_policy(CONFIG, journal), journal)
             else:
-                supervise(read_policy(CONFIG), journal, stopping)
+                supervise(read_guarded_policy(CONFIG, journal), journal, stopping)
     except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f'{error}\n')
 

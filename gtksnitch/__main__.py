@@ -31,7 +31,7 @@ from .connection_explanation_ui import (
 )
 from .connection_groups import connection_hostname, destination_group, group_path
 from .connection_history import ConnectionHistory, mark_first_seen
-from .connection_log import LogEntry, log_page
+from .connection_log import LogEntry, LogReader
 from .connection_log_ui import (
     ConnectionLog,
     event_caption,
@@ -94,6 +94,7 @@ from .firewall_ui import (
 from .flatpak_icons import ICON_BATCH_SIZE
 from .host_client import HostClient
 from .icon_ui import set_process_image, with_logo
+from .idle_work import IdleWork
 from .live import HIDDEN_CONNECTION, sum_traffic
 from .map_glass import map_glass
 from .monitor import SocketMonitor
@@ -843,6 +844,7 @@ class AtlasWindow(Adw.ApplicationWindow):
                                      transition_duration=CONTENT_TRANSITION_MS)
         self.map_content.add_named(self.map_frame, 'map')
         if not self.demo:
+            self.log_reader = LogReader()
             self.connection_log = ConnectionLog(
                 self.read_connection_log, self.show_log_entry, self.clear_filters, self.save_connection_log_position,
                 context_menu=self.show_log_entry_menu, delete_selected=self.confirm_history_deletion,
@@ -2123,13 +2125,14 @@ class AtlasWindow(Adw.ApplicationWindow):
             self.queue_workspace_save()
 
     def read_connection_log(self, before, query):
+        hide = self.hides if self.hide_rules else None
         if denials := self.connection_log.denials:
-            return log_page(self.chart.history.samples, ConnectionFilters(), before=before, query=query,
-                            hide=self.hides if self.hide_rules else None, denials=denials)
-        return log_page(self.chart.history.samples, self.filters, selection=self.chart.selection,
-                        from_now=self.from_now, traced_keys=self.traced_keys, review_keys=self.review_keys,
-                        connection_key=self.connection_log.connection_key, before=before,
-                        hide=self.hides if self.hide_rules else None, query=query)
+            return self.log_reader.steps(self.chart.history.samples, ConnectionFilters(), before=before, query=query,
+                                         hide=hide, hide_rules=self.hide_rules, denials=denials)
+        return self.log_reader.steps(self.chart.history.samples, self.filters, selection=self.chart.selection,
+                                     from_now=self.from_now, traced_keys=self.traced_keys, review_keys=self.review_keys,
+                                     connection_key=self.connection_log.connection_key, before=before,
+                                     hide=hide, hide_rules=self.hide_rules, query=query)
 
     def refresh_connection_log(self):
         if not self.demo and self.workspace.show_connection_log and not self.map_only:
@@ -3386,7 +3389,8 @@ class AtlasWindow(Adw.ApplicationWindow):
                 if error:
                     self.toasts.add_toast(Adw.Toast.new(f'Could not delete traffic history. {error}'))
                     return
-                self.apply_history_deletion(request)
+                # A restore in progress still holds the deleted rows.
+                self.get_application().when_history_restored(lambda: self.apply_history_deletion(request))
                 self.toasts.add_toast(Adw.Toast.new('Matching traffic history deleted.'))
 
             recorder.delete(request, finished)
@@ -4104,6 +4108,8 @@ class Application(Adw.Application):
         self.exported_icons_loading = False
         self.monitor = None
         self.traffic_recorder = None
+        self.history_restore = None
+        self.after_history_restore = []
         self.device_location = None
         self.opensnitch = None
         self.wifi_profiles = None
@@ -4651,13 +4657,37 @@ class Application(Adw.Application):
 
     def restore_traffic_history(self, samples):
         if window := self.dashboard_window():
-            uid = os.getuid()
-            samples = [sample.for_local_accounts(uid) for sample in samples]
-            window.connection_review.restore(samples, dismissed=window.dismissed_reviews)
-            window.chart.restore_history(samples)
-            window.refresh_control_center_history()
-            window.connection_log.history_ready = True
-            window.refresh_connections()
+            def finished(_result):
+                self.history_restore = None
+                window.refresh_control_center_history()
+                window.connection_log.history_ready = True
+                window.refresh_connections()
+                deferred, self.after_history_restore = self.after_history_restore, []
+                for callback in deferred:
+                    callback()
+
+            self.history_restore = IdleWork(self.restore_history_steps(window, samples), finished)
+
+    @staticmethod
+    def restore_history_steps(window, samples):
+        uid = os.getuid()
+        for index, sample in enumerate(samples):
+            samples[index] = sample.for_local_accounts(uid)
+            yield
+        yield from window.connection_review.restore_steps(samples, dismissed=window.dismissed_reviews)
+        yield from window.chart.restore_steps(samples)
+
+    def when_history_restored(self, callback):
+        if self.history_restore is None:
+            callback()
+        else:
+            self.after_history_restore.append(callback)
+
+    def cancel_history_restore(self):
+        if self.history_restore is not None:
+            self.history_restore.cancel()
+            self.history_restore = None
+        self.after_history_restore.clear()
 
     def show_traffic_history_error(self, error):
         if window := self.dashboard_window():
@@ -4667,7 +4697,7 @@ class Application(Adw.Application):
                 loaded = self.traffic_recorder is not None and self.traffic_recorder.history_loaded
                 message = 'Some traffic history is missing.' if loaded else 'Saved traffic history unavailable.'
                 window.toasts.add_toast(Adw.Toast.new(f'{message} {error}'))
-                if not window.connection_log.history_ready:
+                if not loaded and not window.connection_log.history_ready:
                     window.connection_log.history_ready = True
                     window.refresh_connections()
 
@@ -4697,6 +4727,7 @@ class Application(Adw.Application):
         if self.control_center is not None:
             self.control_center.reset_widget_layout()
         clear_filter_sources()
+        self.cancel_history_restore()
         if self.traffic_recorder is not None:
             self.traffic_recorder.clear()
         previous.workspace_persistence = False
@@ -4727,6 +4758,7 @@ class Application(Adw.Application):
         window.toasts.add_toast(Adw.Toast.new('GTKSnitch reset to defaults'))
 
     def do_shutdown(self):
+        self.cancel_history_restore()
         if self.control_center_shortcut is not None:
             self.control_center_shortcut.close()
         if self.traffic_tray is not None:

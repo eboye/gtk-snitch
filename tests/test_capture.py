@@ -266,3 +266,53 @@ class CaptureTests(TestCase):
               patch('gtksnitch.capture.read_sockets', return_value=[])):
             current = collector.read(ProcessResolver())
         self.assertEqual(traffic_deltas([], current), {})
+
+    def read_tcp(self, *snapshots, pauses=()):
+        """Read one snapshot of (cookie, sent, received) sockets after another."""
+        collector = capture.ConnectionCapture()
+        self.addCleanup(collector.close)
+        listings = [parse_sockets('\n'.join(
+            f'tcp ESTAB 0 0 10.0.0.2:5{cookie} 1.1.1.1:443 sk:{cookie} bytes_sent:{sent} bytes_received:{received}'
+            for cookie, sent, received in rows)) for rows in snapshots]
+        pauses = (*pauses, *(2,) * (len(listings) - len(pauses)))
+        clock = [sum(pauses[:index]) + 1000 for index in range(len(listings))]
+        results = []
+        with patch.object(collector, 'drain', return_value=[]), patch.object(collector, 'conntrack', return_value={}):
+            for listing, tick in zip(listings, clock):
+                with (patch('gtksnitch.capture.read_sockets', return_value=listing),
+                      patch('gtksnitch.capture.monotonic', return_value=tick)):
+                    results.append(collector.read(ProcessResolver()))
+        return results
+
+    def test_tcp_connection_opened_between_snapshots_counts_its_first_bytes(self):
+        before, opened, later = self.read_tcp([('155', 10, 20)], [('155', 10, 20), ('156', 700, 9000)],
+                                              [('155', 10, 20), ('156', 750, 9500)])
+        self.assertEqual({row.cookie: traffic_deltas(before, opened)[row.key] for row in opened},
+                         {'155': (0, 0), '156': (700, 9000)})
+        self.assertEqual({row.cookie: traffic_deltas(opened, later)[row.key] for row in later},
+                         {'155': (0, 0), '156': (50, 500)})
+
+    def test_tcp_totals_from_before_monitoring_or_a_long_pause_are_not_counted(self):
+        first, = self.read_tcp([('155', 700, 9000)])
+        self.assertEqual(traffic_deltas([], first), {})
+        # The host helper keeps running while the app is closed.
+        _, reopened = self.read_tcp([], [('155', 700, 9000)], pauses=(3600,))
+        self.assertEqual(traffic_deltas([], reopened), {})
+
+    def test_more_open_sockets_than_the_baseline_limit_are_not_counted_again(self):
+        sockets = [(str(cookie), 700, 9000) for cookie in range(155, 160)]
+        with patch('gtksnitch.capture.MAX_SOCKET_BASELINES', 2):
+            _, second, third = self.read_tcp(sockets, sockets, sockets)
+        self.assertTrue(all(row.interval_sent is None for row in (*second, *third)))
+
+    def test_tcp_connection_closed_after_its_first_snapshot_is_counted_once(self):
+        row, = parse_sockets('tcp ESTAB 0 0 10.0.0.2:5000 1.1.1.1:443 sk:155 bytes_sent:15 bytes_received:2')
+        closed = replace(row, sent=60, received=12, last_seen=102, captured_at=102,
+                         capture_source='socket-event', state='Closed')
+        collector = capture.ConnectionCapture()
+        self.addCleanup(collector.close)
+        with (patch.object(collector, 'drain', side_effect=[[], [], [closed]]),
+              patch('gtksnitch.capture.read_sockets', side_effect=[[], [row], []])):
+            before, opened, ended = (collector.read(ProcessResolver()) for _ in range(3))
+        self.assertEqual(traffic_deltas(before, opened), {row.key: (15, 2)})
+        self.assertEqual(traffic_deltas(opened, ended), {row.key: (45, 10)})

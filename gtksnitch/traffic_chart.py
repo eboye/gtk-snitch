@@ -143,12 +143,18 @@ class TrafficChart(Gtk.DrawingArea):
         self.refresh_page()
         return saved
 
-    def restore_history(self, samples):
-        merged = {sample.sampled_at: sample for sample in chain(samples, self.history.samples)}
-        self.history = TrafficHistory(retention_seconds=self.history.retention_seconds)
+    def restore_steps(self, samples):
+        restored = TrafficHistory(retention_seconds=self.history.retention_seconds)
+        pending = deque(sorted(samples, key=attrgetter('sampled_at')))
+        while pending and not (self.history.samples and pending[0].sampled_at >= self.history.samples[0].sampled_at):
+            restored.append(pending.popleft())
+            yield
+        # Live capture kept adding samples, and the retention can have changed.
+        merged = {sample.sampled_at: sample for sample in chain(pending, self.history.samples)}
         for tick in sorted(merged):
-            self.history.append(merged[tick])
-        self.history.prune(GLib.get_monotonic_time())
+            restored.append(merged[tick])
+        restored.set_retention(self.history.retention_seconds, now=GLib.get_monotonic_time())
+        self.history = restored
         self.cached_totals.clear()
         self.refresh_page()
 

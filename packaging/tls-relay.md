@@ -83,6 +83,13 @@ if the redirect disappears. A normal stop reinstates the transition block.
 Protected connections need to reconnect after a restart. To activate a policy
 edit, restart the relay service.
 
+If the policy file is missing or invalid at startup, the gate blocks the
+endpoints named in the saved gate record, `/var/lib/gtksnitch-tls-relay/gate.json`,
+and the service reports the error. Correct the policy and restart both units.
+If the gate record itself is damaged, the gate blocks the endpoints in the
+current policy and reports the record's path. Endpoints that only the damaged
+record named are not blocked after the computer restarts.
+
 To deliberately release the protected endpoints, remove any network-manager
 drop-in added above and reload systemd. Then stop the units and clear their
 dedicated firewall table, pinned programs, and policy record.

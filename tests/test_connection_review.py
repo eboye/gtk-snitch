@@ -133,3 +133,15 @@ class ConnectionReviewTests(TestCase):
         inbox.observe((recorded,), 105)
         inbox.observe((bare,), 110)
         self.assertEqual({item.connection for item in inbox.pending(0, lambda row: None)}, {recorded, bare})
+
+    def test_live_snapshot_during_restore_withdraws_an_older_hostname(self):
+        named = replace(self.row, uid=1000, cookie='a1', observed_host='old.example')
+        samples = [TrafficBucket((), {}, {}, tick, 0, 100 + tick, (row,)) for tick, row in (
+            (1, named), (2, replace(self.row, key='other', cookie='b2', uid=1000, ip='192.0.2.77')))]
+        inbox = ConnectionReview()
+        steps = inbox.restore_steps(samples)
+        next(steps)
+        inbox.observe((replace(named, observed_host=''),), 200)
+        for _ in steps:
+            pass
+        self.assertEqual([item.connection.observed_host for item in inbox.items.values()], ['', ''])

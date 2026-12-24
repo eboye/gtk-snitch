@@ -1,4 +1,5 @@
 import ctypes
+import gc
 import json
 import os
 import sqlite3
@@ -35,6 +36,7 @@ from .traffic_history import (
 
 SAVE_INTERVAL = 10
 LOAD_RETRY_INTERVAL = 60
+LOAD_SWITCH_SECONDS = .0002
 CLOCK_SETTLE_SECONDS = 3600
 CLOCK_UNSYNCHRONIZED = 5
 HISTORY_BYTES = 32 * 1024 * 1024
@@ -354,6 +356,25 @@ class TrafficStore:
                                (records, payload, resolution, ended))
 
 
+def load_history(store, **options):
+    """Load saved history on a worker thread without holding up the window."""
+    collecting = gc.isenabled()
+    interval = sys.getswitchinterval()
+    # Each collection stops every thread to examine all of the rows loaded so far.
+    gc.disable()
+    # GTK calls take the interpreter back after each one. The default wait of 5 ms adds up in a single redraw.
+    sys.setswitchinterval(LOAD_SWITCH_SECONDS)
+    try:
+        samples = store.load(**options)
+        # History has no reference cycles, so later collections can skip it. Expired rows are still freed.
+        gc.freeze()
+        return samples
+    finally:
+        sys.setswitchinterval(interval)
+        if collecting:
+            gc.enable()
+
+
 class TrafficRecorder:
     def __init__(self, on_loaded, retention_seconds=DEFAULT_TRAFFIC_HISTORY_SECONDS, *, on_error):
         self.store = TrafficStore()
@@ -375,8 +396,8 @@ class TrafficRecorder:
     def start_load(self):
         # Judge the clock along with reading it. Time sync can correct it before the worker runs.
         trust = clock_trust()
-        load = self.worker.submit(self.store.load, trust=trust, now=time(), monotonic_now=GLib.get_monotonic_time(),
-                                  retention_seconds=self.retention_seconds)
+        load = self.worker.submit(load_history, self.store, trust=trust, now=time(),
+                                  monotonic_now=GLib.get_monotonic_time(), retention_seconds=self.retention_seconds)
         self.next_load_attempt = GLib.get_monotonic_time() + LOAD_RETRY_INTERVAL * GLib.USEC_PER_SEC
         load.add_done_callback(lambda result: GLib.idle_add(self.finish_load, result))
 

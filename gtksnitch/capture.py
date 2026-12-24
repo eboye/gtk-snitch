@@ -42,6 +42,7 @@ SOCK_DIAG_BY_FAMILY = 20
 SOCKET_CLOSE_GROUPS = 0xF  # IPv4 and IPv6, TCP and UDP (linux/sock_diag.h).
 MAX_SOCKET_EVENTS = 1024
 MAX_SOCKET_BASELINES = 8192
+MAX_SNAPSHOT_GAP_SECONDS = 10  # Several missed two-second polls.
 
 
 def decode_close_event(payload, received_at):
@@ -179,6 +180,7 @@ class ConnectionCapture:
         self.conntrack_next = 0
         self.conntrack_available = False
         self.observed = False
+        self.observed_at = 0
 
     @property
     def event_capture(self):
@@ -299,6 +301,9 @@ class ConnectionCapture:
 
     def read(self, resolver):
         self.events.start()
+        tick = monotonic()
+        # The host helper keeps its last snapshot while the app is closed. Traffic from that time is not recent.
+        continuous = self.observed and tick - self.observed_at <= MAX_SNAPSHOT_GAP_SECONDS
         conntrack = self.conntrack()
         observed = [(key, value) for key, value in conntrack.items() if len(key) == 4]
         live = read_sockets(resolver, include_unconnected=bool(observed))
@@ -318,6 +323,9 @@ class ConnectionCapture:
                 row = replace(row, direction=previous.direction)
             if metadata is not None and row.direction == 'unknown':
                 row = replace(row, direction=metadata[0])
+            if row.protocol == 'TCP' and row.cookie and previous is None and continuous:
+                # The previous snapshot did not have this socket, so all of its traffic is new.
+                row = replace(row, interval_sent=row.sent, interval_received=row.received)
             if row.protocol == 'UDP':
                 if previous and previous.capture_source == 'udp-datagram':
                     # The relay stops sending idle samples. Keep the same counter while the socket is open.
@@ -372,9 +380,11 @@ class ConnectionCapture:
             if row.cookie:
                 self.baselines[identity] = row
                 self.baselines.move_to_end(identity)
-        while len(self.baselines) > MAX_SOCKET_BASELINES:
+        # Keep every open socket, or its lifetime totals would count as new in each snapshot.
+        while len(self.baselines) > max(MAX_SOCKET_BASELINES, len(active)):
             self.baselines.popitem(last=False)
         self.observed = True
+        self.observed_at = tick
         return [*active.values(), *completed]
 
     def close(self):
