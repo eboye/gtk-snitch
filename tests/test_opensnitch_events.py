@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
+from queue import Queue
 from shutil import copy2
 from subprocess import CompletedProcess, Popen, TimeoutExpired
 from tempfile import TemporaryDirectory
@@ -392,6 +393,81 @@ class OpenSnitchEventsTests(TestCase):
             response = self.messages['Rule'].FromString(bridge.ask_rule(report.SerializeToString(), Mock()))
         self.assertEqual(response.action, 'deny')
         ask.assert_not_called()
+
+    def test_temporary_block_overrides_a_verified_allow(self):
+        bridge = self.bridge
+        bridge.available = lambda: True
+        bridge.default_action = 'allow'
+        verified = Rule('opensnitch', 'allow', 'always', executable='/usr/bin/firefox', verify_executable=True,
+                        executable_sha256='b' * 64, id='a' * 32)
+        bridge.match_identity = Mock(return_value=verified)
+        report = self.messages['SocketReport'](user_id=os.getuid(), protocol='TCP', dst_ip='1.1.1.1',
+                                               dst_port=443, process_path='/usr/bin/firefox')
+        context = Mock()
+        context.time_remaining.return_value = 2
+        block = Rule('opensnitch', 'deny', 'always', address='1.1.1.1', id='c' * 32)
+        for lifetime, identity, expected in (
+            (block, verified, f'gtksnitch-lifetime-{block.id}'),
+            (replace(block, action='allow'), verified, f'gtksnitch-identity-{verified.id}'),
+            (block, replace(verified, priority=1), f'gtksnitch-identity-{verified.id}'),
+        ):
+            bridge.match_identity.return_value = identity
+            bridge.match_lifetime = Mock(return_value=lifetime)
+            with self.subTest(expected=expected), patch('gtksnitch.opensnitch.verify_identity', return_value=(True, '')):
+                reply = self.messages['Rule'].FromString(bridge.ask_rule(report.SerializeToString(), context))
+                self.assertEqual(reply.name, expected)
+
+    def test_reconnecting_daemon_receives_active_timed_rules_it_no_longer_has(self):
+        class Daemon:
+            def __init__(self, bridge, messages, rules=()):
+                self.bridge, self.messages, self.received, self.replies = bridge, messages, [], Queue()
+                self.context = Mock()
+                self.context.is_active.return_value = True
+                self.replies.put(messages['Reply'](id=0).SerializeToString())
+                bridge.subscribe(messages['ClientConfig'](running=True, config='{}', rules=rules).SerializeToString(),
+                                 self.context)
+                self.thread = Thread(target=self.run)
+                self.thread.start()
+
+            def run(self):
+                for raw in self.bridge.notifications(iter(self.replies.get, None), self.context):
+                    notification = self.messages['Notification'].FromString(raw)
+                    self.received.extend(notification.rules)
+                    self.replies.put(self.messages['Reply'](id=notification.id).SerializeToString())
+
+            def stop(self):
+                self.replies.put(None)
+                self.thread.join(3)
+
+        def wait_for(condition):
+            deadline = monotonic() + 2
+            while not condition() and monotonic() < deadline:
+                sleep(.005)
+            self.assertTrue(condition())
+
+        with TemporaryDirectory() as directory, patch.dict(
+            os.environ, {'XDG_RUNTIME_DIR': directory, 'XDG_STATE_HOME': directory},
+        ):
+            os.chmod(directory, 0o700)
+            bridge = OpenSnitch()
+            self.addCleanup(bridge.close)
+            firewall = FirewallRules(bridge)
+            daemon = Daemon(bridge, self.messages)
+            self.addCleanup(daemon.stop)
+            wait_for(bridge.available)
+            timed = firewall.change(Rule('opensnitch', 'deny', 'day', address='192.0.2.1'))
+            held = firewall.change(Rule('opensnitch', 'deny', 'hour', address='192.0.2.2'))
+            firewall.change(Rule('opensnitch', 'deny', 'always', address='192.0.2.3'))
+            daemon.stop()
+
+            with patch('gtksnitch.firewall.time', return_value=timed.created + 600):
+                daemon = Daemon(bridge, self.messages, [rule_message(held, self.messages)])
+                self.addCleanup(daemon.stop)
+                wait_for(lambda: daemon.received)
+                sleep(.05)
+            restored, = daemon.received
+            self.assertEqual((restored.name, restored.action, restored.duration),
+                             (f'gtksnitch-{timed.id}', 'deny', '85800s'))
 
     def test_hostname_review_blocks_after_a_verified_identity_match(self):
         bridge = self.bridge

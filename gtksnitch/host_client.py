@@ -36,6 +36,7 @@ class HostClient:
     rules_with_usage = True
     profiles_available = True
     extended_policy_available = True
+    policy_cache = None
 
     def call(self, method, signature='()', args=(), timeout=8000):
         try:
@@ -151,8 +152,13 @@ class HostClient:
             try:
                 policy, last_used = self.call('ReadExtendedFirewallPolicy', timeout=1500)
                 controls = ManagedControls(**policy.get('management', {}))
-                return replace(FirewallRules.decode_policy(policy), management=controls,
-                               recorded_match_counts=policy.get('recorded_match_counts', {})), last_used
+                counts = policy.pop('recorded_match_counts', {})
+                policy.pop('management', None)
+                # Counts change with traffic. Reuse the validated rules until the policy itself changes.
+                cached = self.policy_cache
+                if cached is None or cached[0] != policy:
+                    cached = self.policy_cache = policy, FirewallRules.decode_policy(policy)
+                return replace(cached[1], management=controls, recorded_match_counts=counts), last_used
             except UnsupportedHostMethod:
                 self.extended_policy_available = False
         if self.profiles_available:

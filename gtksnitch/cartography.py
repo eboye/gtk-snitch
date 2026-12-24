@@ -59,10 +59,11 @@ def overlaps(bounds, occupied):
 
 def surface_texture(surface):
     surface.flush()
+    # PyGObject copies bytes in one block, but converts a memoryview one byte at a time.
     pixel_format = (Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED if sys.byteorder == 'little'
                     else Gdk.MemoryFormat.A8R8G8B8_PREMULTIPLIED)
     return Gdk.MemoryTexture.new(surface.get_width(), surface.get_height(), pixel_format,
-                                 GLib.Bytes.new(surface.get_data()), surface.get_stride())
+                                 GLib.Bytes.new(bytes(surface.get_data())), surface.get_stride())
 
 
 def paint_label(cr, text, palette, country):

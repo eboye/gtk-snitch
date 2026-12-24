@@ -1,12 +1,13 @@
 import math
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cairo
+from gi.repository import GLib
 
 from gtksnitch.atlas import GLOBE_ROTATION_DEGREES_PER_SECOND, Atlas
-from gtksnitch.cartography import DARK, LIGHT, label_texture
+from gtksnitch.cartography import DARK, LIGHT, label_texture, surface_texture
 from gtksnitch.globe import GlobeMap, GlobeProjection, raised_route, vector
 
 
@@ -26,6 +27,39 @@ class GlobeTests(TestCase):
             self.assertFalse(Atlas.draw_vulkan_globe(atlas, None, None, 800, 600, moving=True))
             self.assertFalse(Atlas.draw_vulkan_globe(atlas, None, None, 800, 600, moving=False))
             create.assert_called_once_with()
+
+    def test_surface_texture_copies_pixels_in_one_block(self):
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 3, 2)
+        cr = cairo.Context(surface)
+        cr.set_source_rgb(.2, .5, .7)
+        cr.paint()
+        with patch('gtksnitch.cartography.GLib.Bytes.new', wraps=GLib.Bytes.new) as create:
+            texture = surface_texture(surface)
+        # PyGObject converts other buffer types one byte at a time.
+        self.assertIs(type(create.call_args.args[0]), bytes)
+        downloaded = bytearray(4 * 3 * 2)
+        texture.download(downloaded, 12)
+        self.assertEqual((texture.get_width(), texture.get_height()), (3, 2))
+
+    def test_dragging_the_flat_map_reuses_a_wider_basemap(self):
+        atlas = Atlas(Mock(), Mock(), Mock())
+        atlas.zoom, atlas.drag_center = 4, (0, 0)
+        scale = min(800 / 365, 600 / 168) * 4
+        texture = SimpleNamespace(get_width=lambda: 1200, get_height=lambda: 900)
+        with patch.object(atlas, 'render_basemap', return_value=texture) as render:
+            for pixels in (0, 50, 190):
+                atlas.set_center(-pixels / scale, 0)
+                _, x, y = atlas.drag_basemap(800, 600, scale)
+                self.assertAlmostEqual(x, -200 + pixels)
+                self.assertAlmostEqual(y, -150)
+            render.assert_called_once()
+            atlas.set_center(-250 / scale, 0)
+            _, x, _ = atlas.drag_basemap(800, 600, scale)
+            self.assertAlmostEqual(x, -200)
+            self.assertEqual(render.call_count, 2)
+            atlas.basemap.set_palette(DARK)
+            atlas.drag_basemap(800, 600, scale)
+            self.assertEqual(render.call_count, 3)
 
     def test_auto_rotation_advances_on_each_sixty_hertz_frame(self):
         snapshots = []

@@ -113,6 +113,15 @@ class RuleLifetimeTests(TestCase):
             self.assertEqual(self.firewall.match_lifetime(prompt), block)
 
 
+    def test_endpoint_block_until_logout_beats_app_wide_allow_until_exit(self):
+        prompt = replace(self.prompt, app_anchor=self.process, logout_anchor=self.session)
+        with (patch('gtksnitch.firewall.process_anchor', return_value=self.process),
+              patch('gtksnitch.firewall.session_anchor', return_value=self.session)):
+            block = self.firewall.change(prompt.rule('deny', 'logout'))
+            allow = self.firewall.change(prompt.rule('allow', 'app-exit', scope='application'))
+            self.assertEqual(self.firewall.match_lifetime(prompt), block)
+            self.assertEqual(self.firewall.match_lifetime(replace(prompt, port=80)), allow)
+
     def test_logind_closing_session_cannot_keep_a_rule_active(self):
         from gi.repository import Gio
 

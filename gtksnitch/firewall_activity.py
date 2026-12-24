@@ -140,8 +140,8 @@ def rule_priority(rule):
         return (rule.listener_cgroup.count('/'), source_prefix, bool(rule.local_address),
                 bool(rule.local_interface), rule.action == 'allow')
     if rule.lifetime_anchor:
-        return (-1, rule.priority, rule.duration == 'app-exit', bool(rule.port),
-                bool(rule.address or rule.hostname), len(rule.domain), rule.action == 'deny', -int(rule.id or '0', 16))
+        return (-1, rule.priority, bool(rule.port), bool(rule.address or rule.hostname), len(rule.domain),
+                rule.action == 'deny', rule.duration == 'app-exit', -int(rule.id or '0', 16))
     if rule.verify_executable or rule.app_identity:
         return -1, rule.priority, -int(rule.id or '0', 16)
     if rule.backend == 'nftables':

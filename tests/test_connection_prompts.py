@@ -297,11 +297,74 @@ class ConnectionPromptTests(TestCase):
         thread.join(1)
         self.assertEqual(answer, ['deny'])
 
+    def test_a_choice_still_being_saved_decides_the_request_at_its_deadline(self):
+        for action in ('allow', 'deny'):
+            with self.subTest(action=action):
+                self.prompts = ConnectionPrompts()
+                answer, thread = self.start_request(timeout=.3)
+
+                def slow_save(_rule, worker=thread):
+                    worker.join(2)
+
+                self.assertEqual(self.prompts.answer('test-id', action, 'hour', slow_save), 'answered')
+                self.assertEqual(answer, [action])
+
+    def test_a_failed_save_leaves_the_request_undecided(self):
+        answer, thread = self.start_request(timeout=.3)
+        with self.assertRaises(OSError):
+            self.prompts.answer('test-id', 'allow', 'hour', Mock(side_effect=OSError('disk full')))
+        thread.join(1)
+        self.assertEqual(answer, [None])
+
+    def test_a_saved_rule_answers_only_the_queued_requests_it_covers(self):
+        for scope, expected in (('endpoint', ['same']), ('application', ['same', 'port'])):
+            with self.subTest(scope=scope), TemporaryDirectory() as directory, patch(
+                'gtksnitch.managed_controls.read_managed_controls', return_value=ManagedControls(),
+            ):
+                self.prompts = ConnectionPrompts(capacity=8)
+                bridge = Mock(prompts=self.prompts)
+                bridge.available.return_value = True
+                firewall = FirewallRules(bridge, Path(directory) / 'rules.json')
+                self.start_request()
+                others = {}
+                for name, changes in (('same', {}), ('port', {'port': 80}), ('app', {'executable': '/usr/bin/other'}),
+                                      ('warning', {'identity_warning': 'Changed'})):
+                    others[name] = self.start_request(replace(self.request, identifier=name, **changes))
+                self.assertEqual(firewall.answer_connection_prompt('test-id', 'deny', 'always', scope), 'answered')
+                for name in expected:
+                    others[name][1].join(1)
+                    self.assertEqual(others[name][0], ['deny'])
+                self.assertEqual([entry['identifier'] for entry in self.prompts.poll_all()],
+                                 [name for name in others if name not in expected])
+                self.prompts.stop()
+
+    def test_a_rule_saved_for_an_inactive_profile_leaves_queued_requests_waiting(self):
+        bridge = Mock(prompts=self.prompts)
+        bridge.available.return_value = True
+        with TemporaryDirectory() as directory, patch(
+            'gtksnitch.managed_controls.read_managed_controls', return_value=ManagedControls(),
+        ):
+            firewall = FirewallRules(bridge, Path(directory) / 'rules.json')
+            profile = firewall.create_profile('Work')
+            self.start_request()
+            self.start_request(replace(self.request, identifier='same'))
+            firewall.answer_connection_prompt('test-id', 'deny', 'always', 'endpoint', profile)
+            self.assertEqual([entry['identifier'] for entry in self.prompts.poll_all()], ['same'])
+
+    def test_one_application_leaves_a_queue_slot_for_others(self):
+        self.prompts = ConnectionPrompts(capacity=3)
+        for name in ('first', 'second'):
+            self.start_request(replace(self.request, identifier=name))
+        self.assertIsNone(self.prompts.ask(replace(self.request, identifier='third'), self.fail, 2))
+        self.start_request(replace(self.request, identifier='other', executable='/usr/bin/other'))
+        self.assertEqual([entry['identifier'] for entry in self.prompts.poll_all()], ['first', 'second', 'other'])
+
     def test_full_queue_defaults_new_requests_and_reuses_cancelled_slots(self):
         self.prompts = ConnectionPrompts(capacity=2)
         cancel = Event()
         first, first_thread = self.start_request(active=lambda: not cancel.is_set())
-        second, second_thread = self.start_request(replace(self.request, identifier='other'))
+        second, second_thread = self.start_request(
+            replace(self.request, identifier='other', executable='/usr/bin/other'))
         overflow = replace(self.request, identifier='overflow')
         self.assertIsNone(self.prompts.ask(overflow, self.fail, 2))
         cancel.set()

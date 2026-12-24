@@ -21,6 +21,7 @@ from .processes import APP_NAMES
 from .ui import content_box, dialog_layout, set_feedback, vertical_scroll, wrap_label
 
 PROMPT_NOTIFICATION = 'connection-prompt'
+PROMPT_SETTLE_MS = 700
 
 
 def prompt_duration_labels(durations):
@@ -318,6 +319,7 @@ class ConnectionPromptDialog(Adw.Dialog):
         self.rows = {}
         self.details = {}
         self.answering = set()
+        self.settle_source = 0
         self.queue_heading = Gtk.Label(xalign=0)
         self.queue_heading.add_css_class('heading')
         self.queue = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True)
@@ -402,7 +404,20 @@ class ConnectionPromptDialog(Adw.Dialog):
         count = len(requests)
         self.queue_heading.set_label(f'{count} pending connection request' + ('s' if count != 1 else ''))
         self.select(selected if selected in self.rows else next(iter(self.rows), None))
+        if self.selected_identifier() != selected:
+            self.settle()
         self.selection_changed()
+
+    def settle(self):
+        """Ignore clicks and keys that were aimed at whatever was on screen before this request."""
+        if self.settle_source:
+            GLib.source_remove(self.settle_source)
+        self.settle_source = GLib.timeout_add(PROMPT_SETTLE_MS, self.finish_settling)
+
+    def finish_settling(self):
+        self.settle_source = 0
+        self.selection_changed()
+        return GLib.SOURCE_REMOVE
 
     def reset_rule_choices(self, rule_id=None):
         choice = self.get_defaults().choice
@@ -425,7 +440,7 @@ class ConnectionPromptDialog(Adw.Dialog):
 
     def selection_changed(self, *_args):
         identifier = self.selected_identifier()
-        self.actions.set_sensitive(identifier is not None and identifier not in self.answering)
+        self.actions.set_sensitive(identifier is not None and identifier not in self.answering and not self.settle_source)
         if identifier in self.details:
             details = self.details[identifier]
             guarded = details.identity_warning or details.request.get('hostname_review')
@@ -434,7 +449,7 @@ class ConnectionPromptDialog(Adw.Dialog):
 
     def answer(self, action):
         identifier = self.selected_identifier()
-        if identifier is None or identifier in self.answering:
+        if identifier is None or identifier in self.answering or self.settle_source:
             return
         details = self.details[identifier]
         duration = 'once' if action == 'default' else details.durations[details.duration.get_selected()]

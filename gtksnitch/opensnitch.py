@@ -22,7 +22,7 @@ from .connection_prompts import (
     ConnectionPrompts,
 )
 from .executable_identity import matches_running_executable
-from .firewall import SECONDS, FirewallError, blocklist_directory
+from .firewall import SECONDS, FirewallError, blocklist_directory, opensnitch_rule_name
 from .flatpak_publisher import approved_running_flatpak
 from .live import inet_socket_identity
 from .opensnitch_events import (
@@ -126,7 +126,7 @@ def protocol_messages():
         'SocketReport': ((1, 'protocol', 's'), (2, 'src_ip', 's'), (3, 'src_port', 'i'),
                          (4, 'dst_ip', 's'), (5, 'dst_host', 's'), (6, 'dst_port', 'i'), (7, 'user_id', 'i'),
                          (8, 'process_id', 'i'), (9, 'process_path', 's')),
-        'ClientConfig': ((4, 'running', 'b'), (5, 'config', 's')),
+        'ClientConfig': ((4, 'running', 'b'), (5, 'config', 's'), (7, 'rules', 'Rule')),
         'Operator': ((1, 'type', 's'), (2, 'operand', 's'), (3, 'data', 's'), (4, 'sensitive', 'b'),
                      (5, 'list', 'Operator')),
         'Rule': ((1, 'created', 't'), (2, 'name', 's'), (3, 'description', 's'), (4, 'enabled', 'b'),
@@ -208,16 +208,17 @@ def rule_message(rule, messages, *, enabled=True, seconds=None):
             operands.append(operator(type='regexp', operand='protocol', data=f'^{rule.protocol}6?$'))
     match = operands[0] if len(operands) == 1 else operator(type='list', operand='list', list=operands)
     duration = 'always' if rule.duration == 'always' else f'{seconds if seconds is not None else SECONDS[rule.duration]}s'
-    # OpenSnitch stops at the first matching deny or priority rule in name order.
-    prefix = 'gtksnitch-0-priority-' if rule.priority else 'gtksnitch-'
     return messages['Rule'](
-        name=f'{prefix}{rule.id}', description='Created by GTKSnitch', enabled=enabled, precedence=bool(rule.priority),
+        name=opensnitch_rule_name(rule), description='Created by GTKSnitch', enabled=enabled, precedence=bool(rule.priority),
         action=rule.action, duration=duration,
         created=int(rule.created), operator=match,
     )
 
 
 class OpenSnitch:
+    daemon_rules = None
+    restore_rules = None
+
     def __init__(self):
         import grpc
 
@@ -309,6 +310,7 @@ class OpenSnitch:
             if self.channel is not None:
                 context.abort(self.grpc.StatusCode.ALREADY_EXISTS, 'GTKSnitch is already connected to a daemon.')
             self.running = configuration.running
+            self.daemon_rules = frozenset(rule.name for rule in configuration.rules)
             try:
                 self.default_action = json.loads(configuration.config).get('DefaultAction', '')
             except (ValueError, AttributeError):
@@ -337,8 +339,14 @@ class OpenSnitch:
                     except TimeoutError:
                         return self.one_time_verdict('gtksnitch-app-identity-lookup-timeout', 'deny')
                 match_lifetime = getattr(self, 'match_lifetime', None)
-                if prompt and identity is None and match_lifetime is not None:
+                if prompt and match_lifetime is not None:
                     lifetime = match_lifetime(prompt)
+                    if identity is not None and lifetime is not None:
+                        # A temporary block narrows what a verified app may do.
+                        if lifetime.action == 'deny' and lifetime.priority >= identity.priority:
+                            identity = None
+                        else:
+                            lifetime = None
                 if prompt and identity is None and lifetime is None and self.match_ask is not None and self.prompts.accepts_ask():
                     ask = self.match_ask(prompt)
             except FirewallError:
@@ -471,6 +479,7 @@ class OpenSnitch:
 
         context.add_callback(lambda: stream.put(None))
         Thread(target=read_replies, name='opensnitch-replies', daemon=True).start()
+        self.start_rule_restore()
         try:
             while context.is_active():
                 try:
@@ -487,6 +496,17 @@ class OpenSnitch:
                 self.running = False
                 for _response, ready in self.pending.values():
                     ready.set()
+
+    def watch_connection(self, restore_rules):
+        """Call restore_rules with the daemon's rule names whenever it connects."""
+        self.restore_rules = restore_rules
+        if self.daemon_rules is not None and self.available():
+            self.start_rule_restore()
+
+    def start_rule_restore(self):
+        # Each change waits for a reply from the stream that is just opening.
+        if self.restore_rules is not None:
+            Thread(target=self.restore_rules, args=(self.daemon_rules,), name='opensnitch-timed-rules', daemon=True).start()
 
     def available(self):
         with self.lock:

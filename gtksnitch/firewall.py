@@ -15,7 +15,7 @@ from pathlib import Path
 from stat import S_ISDIR
 from tempfile import NamedTemporaryFile
 from threading import Event, Thread
-from time import time
+from time import time, time_ns
 from uuid import uuid4
 
 from . import arch_package, flatpak_publisher, managed_controls, stable_app_identity
@@ -86,6 +86,7 @@ BLOCKLIST_REVIEW_PREFIX = '# gtksnitch-unreviewed '
 MAX_BACKUP_BYTES = 16 * 1024 * 1024
 MAX_BULK_RULES = 256
 MAX_EXPIRED_RULES = 200
+POLICY_CACHE_SETTLE_NS = 50_000_000
 BACKUP_FORMAT = 'gtksnitch-firewall'
 PROFILE_ID = re.compile(r'[0-9a-f]{32}')
 WIFI_CONNECTION_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
@@ -1291,6 +1292,11 @@ def update_firewalld(rule, remove, *, seconds=None):
         raise
 
 
+def opensnitch_rule_name(rule):
+    # OpenSnitch stops at the first matching deny or priority rule in name order.
+    return f"{'gtksnitch-0-priority-' if rule.priority else 'gtksnitch-'}{rule.id}"
+
+
 class FirewallRules(RuleTransfer, RuleSubscriptions):
     def __init__(self, opensnitch=None, path=None):
         root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
@@ -1303,9 +1309,26 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
             opensnitch.match_identity = self.match_identity
             opensnitch.match_lifetime = self.match_lifetime
             opensnitch.record_rule_notifications = self.record_rule_notifications
+        self.policy_cache = None
         self.rule_notifications = RuleNotifications()
         self.is_root = os.geteuid() == 0
         self.boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        if opensnitch is not None:
+            opensnitch.watch_connection(self.restore_timed_rules)
+
+    def restore_timed_rules(self, present):
+        # OpenSnitch keeps rules with an expiry only in memory, so a daemon restart drops them.
+        try:
+            with self.transaction(editing=()):
+                state = self.read_policy()
+                if not state.enabled:
+                    return
+                for rule in state.profile_rules:
+                    if (rule.backend == 'opensnitch' and rule.expires_at is not None and not rule.handled_locally
+                            and opensnitch_rule_name(rule) not in present):
+                        self.set_rule_enabled(rule, True)
+        except (FirewallError, OSError) as error:
+            getLogger(__name__).warning('Could not restore timed OpenSnitch rules: %s', error)
 
     @contextmanager
     def transaction(self, *, editing=('rules',)):
@@ -1552,8 +1575,25 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
             managed_controls.require_editing('rules')
         if self.opensnitch is None or not self.opensnitch.available() or not self.read_state()[0]:
             return 'expired'
-        return self.opensnitch.prompts.answer(identifier, action, duration, self.change, scope=scope, profile=profile,
-                                             save_ask_answer=self.save_ask_answer)
+        saved = []
+        result = self.opensnitch.prompts.answer(
+            identifier, action, duration, lambda rule: saved.append(self.change(rule)), scope=scope, profile=profile,
+            save_ask_answer=lambda request, rule: saved.append(self.save_ask_answer(request, rule)),
+        )
+        for rule in saved:
+            self.answer_covered_prompts(rule)
+        return result
+
+    def answer_covered_prompts(self, saved):
+        policy = self.read_policy()
+        if not policy.enabled or saved.id not in {rule.id for rule in policy.profile_rules}:
+            return
+
+        def matches(request):
+            programs = (request.executable,) if request.executable else ()
+            return not request.needs_hostname_review(saved) and any(self.prompt_matches(request, (saved,), programs))
+
+        self.opensnitch.prompts.answer_covered(matches, saved.action)
 
     def save_ask_answer(self, request, decision):
         with self.transaction():
@@ -1578,10 +1618,22 @@ class FirewallRules(RuleTransfer, RuleSubscriptions):
         state = self.read_policy()
         return state.enabled, list(state.rules)
 
+    def load_policy(self):
+        with self.path.open(encoding='utf-8') as saved:
+            info = os.fstat(saved.fileno())
+            version = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+            cached = self.policy_cache
+            if cached is not None and cached[0] == version:
+                return cached[1]
+            state = self.decode_policy(json.load(saved))
+        # Another write within the clock's resolution could leave the same timestamps.
+        settled = time_ns() - max(info.st_mtime_ns, info.st_ctime_ns) > POLICY_CACHE_SETTLE_NS
+        self.policy_cache = (version, state) if settled else None
+        return state
+
     def read_policy(self):
         try:
-            records = json.loads(self.path.read_text(encoding='utf-8'))
-            state = self.decode_policy(records)
+            state = self.load_policy()
         except FileNotFoundError:
             return FirewallState()
         except (ValueError, OSError, TypeError) as error:

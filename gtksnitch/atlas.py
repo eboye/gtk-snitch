@@ -30,6 +30,7 @@ from .route_animation import (
 COMPACT_MAP_WIDTH = 600
 ORIGIN_ZOOM = 3.5
 MIN_MANUAL_ZOOM = .65
+DRAG_OVERSCAN = 1.5
 ROUTE_FOCUS_MS = 450
 ROUTE_HIT_RADIUS = 7
 GLOBE_ROTATION_DEGREES_PER_SECOND = 6
@@ -149,6 +150,7 @@ class Atlas(Gtk.Widget):
         self.map_dragged = False
         self.texture = None
         self.texture_key = None
+        self.drag_texture = None
         self.basemap = Basemap()
         self.view_transition = None
         self.transition_backdrop = None
@@ -488,6 +490,29 @@ class Atlas(Gtk.Widget):
         self.basemap.draw(cairo.Context(surface), project, width, height, scale, zoom)
         return surface_texture(surface)
 
+    def drag_basemap(self, width, height, scale):
+        """Slide a basemap wider than the viewport, drawing it again only when the drag leaves it."""
+        key = width, height, self.zoom, self.basemap.palette
+        if self.drag_texture is not None and self.drag_texture[0] == key:
+            _, texture, lon, lat = self.drag_texture
+            x = (width - texture.get_width()) / 2 - wrap_longitude(self.center_lon - lon) * scale
+            y = (height - texture.get_height()) / 2 + (self.center_lat - lat) * scale
+            if x <= 0 and y <= 0 and x + texture.get_width() >= width and y + texture.get_height() >= height:
+                return texture, x, y
+
+        lon, lat = self.center_lon, self.center_lat
+        # The basemap repeats three times, which covers 360 degrees on either side of any center.
+        wide = math.ceil(min(width * DRAG_OVERSCAN, max(width, 720 * scale)))
+        tall = math.ceil(height * DRAG_OVERSCAN)
+
+        def project(lng, latitude):
+            return wide / 2 + (lng - lon) * scale, tall / 2 - (latitude - lat) * scale
+
+        texture = self.render_basemap(wide, tall, project, scale, self.zoom)
+        self.texture_key = None  # The basemap's cached towns now belong to this wider area.
+        self.drag_texture = key, texture, lon, lat
+        return texture, (width - wide) / 2, (height - tall) / 2
+
     def prepare_transition_backdrop(self, width, height):
         (start_lon, start_lat, start_zoom), (end_lon, end_lat, end_zoom) = self.view_transition
         end_lon = start_lon + wrap_longitude(end_lon - start_lon)
@@ -692,9 +717,9 @@ class Atlas(Gtk.Widget):
 
     def drag_end(self, *_args):
         self.drag_center = None
+        self.drag_texture = None
         self.update_hover()
-        if self.globe:
-            self.queue_draw()
+        self.queue_draw()
 
     def on_map_pressed(self, *_args):
         self.map_dragged = False
@@ -839,10 +864,16 @@ class Atlas(Gtk.Widget):
         else:
             label_zoom = self.zoom
             texture_key = (width, height, self.zoom, self.center_lon, self.center_lat)
-            if texture_key != self.texture_key:
-                self.texture = self.render_basemap(width, height, project, scale, self.zoom)
-                self.texture_key = texture_key
-            snapshot.append_texture(self.texture, bounds)
+            if self.drag_center is not None and texture_key != self.texture_key:
+                texture, x, y = self.drag_basemap(width, height, scale)
+                snapshot.push_clip(bounds)
+                snapshot.append_texture(texture, Graphene.Rect().init(x, y, texture.get_width(), texture.get_height()))
+                snapshot.pop()
+            else:
+                if texture_key != self.texture_key:
+                    self.texture = self.render_basemap(width, height, project, scale, self.zoom)
+                    self.texture_key = texture_key
+                snapshot.append_texture(self.texture, bounds)
         if globe is None:
             cr = snapshot.append_cairo(bounds)
 

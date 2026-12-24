@@ -158,10 +158,17 @@ class PendingPrompt:
     active: Callable[[], bool]
     ready: Event = field(default_factory=Event)
     action: str | None = None
+    choice: str | None = None
     answering: bool = False
 
     def is_live(self, now):
         return not self.ready.is_set() and now < self.deadline and self.active()
+
+    def finish(self):
+        # Saving a rule can wait for another firewall change. Its outcome must not replace the user's choice.
+        if self.action is None and self.choice is not None and self.active():
+            self.action = self.choice
+        self.ready.set()
 
 
 class ConnectionPrompts:
@@ -189,7 +196,7 @@ class ConnectionPrompts:
             now = monotonic()
             if mode != self.mode or now >= self.lease_until:
                 for prompt in self.pending.values():
-                    prompt.ready.set()
+                    prompt.finish()
                 self.pending.clear()
             else:
                 self.remove_inactive(now)
@@ -212,10 +219,29 @@ class ConnectionPrompts:
         for identifier, prompt in tuple(self.pending.items()):
             if not prompt.is_live(now):
                 self.pending.pop(identifier)
-                prompt.ready.set()
+                prompt.finish()
 
     def stop(self):
         self.poll_all('default')
+
+    def has_capacity(self, request):
+        if len(self.pending) >= self.capacity:
+            return False
+        # One busy application must leave a slot for the others.
+        held = sum(prompt.request.executable == request.executable for prompt in self.pending.values())
+        return held < max(1, self.capacity - 1)
+
+    def answer_covered(self, matches, action):
+        """Apply a newly saved rule to the waiting requests it already covers."""
+        with self.lock:
+            now = monotonic()
+            for prompt in self.pending.values():
+                request = prompt.request = self.assess_hostname(prompt.request)
+                if (prompt.answering or not prompt.is_live(now) or request.identity_warning or request.hostname_review
+                        or not matches(request)):
+                    continue
+                prompt.action = action
+                prompt.ready.set()
 
     def silent_action(self):
         with self.lock:
@@ -235,7 +261,7 @@ class ConnectionPrompts:
                 return None
             self.remove_inactive(now)
             identifier = request.identifier
-            if len(self.pending) >= self.capacity or identifier in self.pending:
+            if not self.has_capacity(request) or identifier in self.pending:
                 return None
         uid = os.getuid()
         request = request.with_process_context(uid)
@@ -245,7 +271,7 @@ class ConnectionPrompts:
         with self.lock:
             now = monotonic()
             self.remove_inactive(now)
-            if (now >= min(self.lease_until, deadline) or len(self.pending) >= self.capacity
+            if (now >= min(self.lease_until, deadline) or not self.has_capacity(request)
                     or identifier in self.pending or self.mode != 'alert' and not forced_prompt):
                 return None
             prompt = PendingPrompt(request, deadline, active)
@@ -261,6 +287,7 @@ class ConnectionPrompts:
             with self.lock:
                 if self.pending.get(identifier) is prompt:
                     self.pending.pop(identifier)
+                prompt.finish()
                 action = prompt.action
         return action
 
@@ -292,6 +319,7 @@ class ConnectionPrompts:
             if save and not prompt.request.executable:
                 raise ValueError('A timed or permanent decision needs an executable path.')
             prompt.answering = True
+            prompt.choice = action
         try:
             if save:
                 rule = request.rule(action, duration, scope)
@@ -301,6 +329,8 @@ class ConnectionPrompts:
                     save_rule(replace(rule, profile=profile) if profile else rule)
             with self.lock:
                 now = monotonic()
+                if prompt.action == action:
+                    return 'answered'
                 if (self.pending.get(identifier) is not prompt or now >= self.lease_until or not prompt.is_live(now)):
                     return 'saved' if save else 'expired'
                 prompt.action = action
@@ -309,3 +339,4 @@ class ConnectionPrompts:
         finally:
             with self.lock:
                 prompt.answering = False
+                prompt.choice = None
