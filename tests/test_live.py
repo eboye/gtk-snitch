@@ -4,11 +4,11 @@ from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from gtksnitch.connections import UNKNOWN_PROCESS, Place
 from gtksnitch.filters import ConnectionFilters
-from gtksnitch.live import GeoLookup, TrafficBucket, parse_sockets, read_connections, traffic_delta
+from gtksnitch.live import AsnLookup, GeoLookup, TrafficBucket, parse_sockets, read_connections, traffic_delta
 from gtksnitch.preferences import load_origin, save_origin
 from gtksnitch.processes import ProcessResolver
 
@@ -53,6 +53,40 @@ class LiveConnectionsTest(TestCase):
         trace_filter = ConnectionFilters(trace='traced')
         self.assertIsNone(bucket.totals(trace_filter))
         self.assertEqual(bucket.totals(trace_filter, traced_keys={local.key}), (9, 0))
+
+    def test_damaged_databases_do_not_stop_the_connection_list(self):
+        rows = parse_sockets('tcp ESTAB 0 0 10.0.0.2:5000 1.1.1.1:443\n'
+                             'tcp ESTAB 0 0 10.0.0.2:5001 9.9.9.9:443')
+        rows = [replace(row, uid=os.getuid()) for row in rows]
+        good = {'location': {'latitude': 1.5, 'longitude': 2}, 'city': {'names': {'en': 'Here'}},
+                'country': {'iso_code': 'RS'}}
+        damaged = (RuntimeError('bad pointer'), UnicodeDecodeError('utf-8', b'x', 0, 1, 'bad'), b'data', 'text', 7,
+                   IndexError('index out of range'), {'location': 'text'}, {'location': {'latitude': 'x', 'longitude': 2}},
+                   {**good, 'city': {'names': 3}}, {**good, 'country': [1]}, {**good, 'city': {'names': {'en': 4}}})
+        for value in damaged:
+            with self.subTest(value=value):
+                geo, networks = GeoLookup(Path('missing')), AsnLookup(Path('missing'))
+                geo.notice = ''
+                geo.reader, networks.reader = Mock(), Mock()
+                for reader in (geo.reader, networks.reader):
+                    reader.get.side_effect = [value, good]
+                capture = Mock()
+                capture.read.return_value = rows
+                first, second = read_connections(geo, networks=networks, capture=capture)
+                self.assertEqual((first.ip, first.place, first.asn, first.organization), ('1.1.1.1', None, None, ''))
+                self.assertEqual(second.place, Place('Here', 'RS', 1.5, 2))
+                self.assertIn('damaged', geo.notice)
+                self.assertTrue(geo.damaged)
+
+    def test_address_without_a_location_is_not_reported_as_damage(self):
+        geo = GeoLookup(Path('missing'))
+        geo.notice = ''
+        for record in (None, {}, {'country': {'iso_code': 'RS'}}, {'location': {}}):
+            geo.reader = Mock()
+            geo.reader.get.return_value = record
+            geo.locate.cache_clear()
+            self.assertIsNone(geo.locate('1.1.1.1'))
+        self.assertEqual((geo.notice, geo.damaged), ('', False))
 
     def test_read_captures_a_real_local_peer_without_geoip(self):
         with TemporaryDirectory() as directory, socket.socket() as listener, socket.socket() as client:

@@ -27,7 +27,7 @@ Use the command for your distribution. The examples use release 0.1.0. Run them 
 
 Start a native installation from the desktop app menu or with `gtksnitch`. Start the Flatpak with `flatpak run io.github.gtksnitch.Monitor`. Add `--demo` to try the map with sample traffic.
 
-The AppImage bundles Python and GTK. It uses the host's kernel, graphics drivers, fonts, and command-line tools. Install iproute2 for live socket monitoring. Run the file from a directory you keep for applications so desktop shortcuts can find it later.
+The AppImage bundles Python and GTK. It uses the host's kernel, graphics drivers, fonts, and command-line tools. Install iproute2 for live socket monitoring. If you use encrypted DNS over HTTPS or QUIC and are upgrading from 0.1.3 or earlier, apply the DNS settings again so the proxy can restart while the app is closed. Run the file from a directory you keep for applications so desktop shortcuts can find it later.
 
 ```sh
 chmod +x GTKSnitch-0.1.0-x86_64.AppImage

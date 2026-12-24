@@ -203,3 +203,18 @@ class ReferenceDataTests(TestCase):
                 update_reference_data(Event())
                 self.assertEqual([call.args[1] for call in download.call_args_list], list(FILTER_SOURCES[1:]))
                 install.assert_called_once_with(city, asn=False, allow_previous=False)
+
+    def test_damaged_current_database_is_downloaded_again(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            city, asn = root / 'city.mmdb', root / 'asn.mmdb'
+            with (patch.dict(os.environ, {'GTK_SNITCH_GEOIP_DATABASE': '', 'GTK_SNITCH_ASN_DATABASE': ''}),
+                  patch('gtksnitch.reference_data.database_path', return_value=city),
+                  patch('gtksnitch.reference_data.asn_database_path', return_value=asn),
+                  patch('gtksnitch.reference_data.load_filter_sources', return_value=()),
+                  patch('gtksnitch.reference_data.installed_geoip_build', return_value=datetime.now(UTC).timestamp()),
+                  patch('gtksnitch.reference_data.install_geoip') as install):
+                update_reference_data(Event())
+                install.assert_not_called()
+                update_reference_data(Event(), damaged={city})
+                install.assert_called_once_with(city, asn=False, allow_previous=True)

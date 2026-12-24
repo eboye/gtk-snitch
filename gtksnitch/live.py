@@ -227,9 +227,35 @@ class TrafficBucket:
                        activity={key: times for key, times in self.activity.items() if key in recent})
 
 
+def read_record(reader, address):
+    """Return an address's record, or None if that part of the database is damaged."""
+    try:
+        record = reader.get(address)
+    except Exception:  # noqa: BLE001 - damaged data makes the reader raise many unrelated error types.
+        return None
+    return {} if record is None else record if isinstance(record, dict) else None
+
+
+def record_place(record):
+    """Return a record's place, or None without coordinates. Raise ValueError if its fields have the wrong types."""
+    location, city, country = (record.get(key) or {} for key in ('location', 'city', 'country'))
+    if not all(isinstance(value, dict) for value in (location, city, country)):
+        raise ValueError('The GeoIP record is damaged.')
+    names = city.get('names') or {}
+    lat, lon = location.get('latitude'), location.get('longitude')
+    name, code = names.get('en', '') if isinstance(names, dict) else None, country.get('iso_code', '')
+    if (not isinstance(name, str) or not isinstance(code, str)
+            or not all(value is None or type(value) in (int, float) for value in (lat, lon))):
+        raise ValueError('The GeoIP record is damaged.')
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return Place(name, code, lat, lon)
+
+
 class GeoLookup:
     def __init__(self, path):
         self.reader = None
+        self.damaged = False
         self.notice = ''
         if not path.is_file():
             self.notice = 'Install the offline GeoIP database to map public destinations.'
@@ -248,14 +274,15 @@ class GeoLookup:
     def locate(self, address):
         if self.reader is None:
             return None
-        record = self.reader.get(address) or {}
-        location = record.get('location') or {}
-        lat, lon = location.get('latitude'), location.get('longitude')
-        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return None
-        city = (record.get('city') or {}).get('names', {}).get('en', '')
-        country = (record.get('country') or {}).get('iso_code', '')
-        return Place(city, country, lat, lon)
+        record = read_record(self.reader, address)
+        if record is not None:
+            try:
+                return record_place(record)
+            except ValueError:
+                pass
+        self.damaged = True
+        self.notice = 'The offline GeoIP database is damaged. Some destinations are missing from the map.'
+        return None
 
     def close(self):
         self.locate.cache_clear()
@@ -267,6 +294,7 @@ class GeoLookup:
 class AsnLookup:
     def __init__(self, path):
         self.reader = None
+        self.damaged = False
         try:
             import maxminddb
 
@@ -278,9 +306,9 @@ class AsnLookup:
     def network(self, address):
         if self.reader is None:
             return None, ''
-        try:
-            record = self.reader.get(address) or {}
-        except (OSError, ValueError, RuntimeError):
+        record = read_record(self.reader, address)
+        if record is None:
+            self.damaged = True
             return None, ''
         number = record.get('autonomous_system_number')
         organization = record.get('autonomous_system_organization')

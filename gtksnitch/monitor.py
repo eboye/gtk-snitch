@@ -1,3 +1,4 @@
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -28,6 +29,8 @@ from .reference_data import (
 from .service_attribution import DestinationAttribution
 from .vpn_routes import VPNRoutes
 
+LOGGER = logging.getLogger(__name__)
+
 
 class SocketMonitor:
     def __init__(self, callback, host=None, *, firewall=None, include_shared=False):
@@ -39,6 +42,7 @@ class SocketMonitor:
         self.reference_stamps = {'geo': file_stamp(city), 'networks': file_stamp(asn)}
         self.geo = GeoLookup(city)
         self.networks = AsnLookup(asn)
+        self.damaged_stamps = {}
         self.domain_cache = {}
         self.reference_stop = Event()
         self.reference_thread = None
@@ -64,10 +68,22 @@ class SocketMonitor:
 
     def refresh_reference_data(self):
         if self.reference_thread is None or not self.reference_thread.is_alive():
-            self.reference_thread = Thread(target=update_reference_data, args=(self.reference_stop, self.firewall),
+            # Stop asking once the file changes, in case the replacement cannot be read either.
+            damaged = {target() for name, target in (('geo', database_path), ('networks', asn_database_path))
+                       if name in self.damaged_stamps and self.damaged_stamps[name] == self.reference_stamps[name]}
+            self.reference_thread = Thread(target=update_reference_data,
+                                           args=(self.reference_stop, self.firewall, damaged),
                                            name='reference-data', daemon=True)
             self.reference_thread.start()
         return GLib.SOURCE_CONTINUE
+
+    def repair_reference_data(self):
+        """Download a database again the first time a lookup finds it damaged."""
+        found = {name: self.reference_stamps[name] for name in ('geo', 'networks')
+                 if getattr(self, name).damaged and name not in self.damaged_stamps}
+        if found and not self.reference_thread.is_alive():
+            self.damaged_stamps.update(found)
+            self.refresh_reference_data()
 
     def capture(self):
         self.reload_reader('geo', GeoLookup, database_path())
@@ -105,7 +121,12 @@ class SocketMonitor:
             self.callback(None, str(error) if self.host else 'Socket capture failed. Retrying…')
         except (SubprocessError, ValueError):
             self.callback(None, 'Socket capture failed. Retrying…')
+        except Exception:
+            # Without a callback, the window would keep showing old connections as live.
+            LOGGER.exception('Socket capture failed')
+            self.callback(None, 'Socket capture failed. Retrying…')
         else:
+            self.repair_reference_data()
             enriched = []
             uid = os.getuid()
             if not self.include_shared:

@@ -15,6 +15,7 @@ MAX_ENTRIES = 8192
 MAX_PENDING = 8
 NAME_LIFETIME = 24 * 60 * 60
 MISS_LIFETIME = 15 * 60
+RETRY_DELAYS = 15, 30, 60, 120
 HOST_LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 
@@ -42,6 +43,7 @@ class ReverseDNS:
         self.cancellable = Gio.Cancellable.new()
         self.pending = set()
         self.records = self.load()
+        self.retries = {}
         self.save_source = 0
         self.closed = False
 
@@ -73,7 +75,8 @@ class ReverseDNS:
         if record is not None and record[1] > time():
             self.records.move_to_end(address)
             return record[0]
-        if not self.closed and address not in self.pending and len(self.pending) < MAX_PENDING:
+        if (not self.closed and address not in self.pending and len(self.pending) < MAX_PENDING
+                and self.retries.get(address, (0, 0))[1] <= time()):
             inet = Gio.InetAddress.new_from_string(address)
             if inet is not None:
                 self.pending.add(address)
@@ -86,8 +89,13 @@ class ReverseDNS:
             return
         try:
             name = (resolver.lookup_by_address_finish(result) or '').rstrip('.')
-        except GLib.Error:
+        except GLib.Error as error:
+            if not error.matches(Gio.resolver_error_quark(), Gio.ResolverError.NOT_FOUND):
+                # The resolver gave no answer, so this says nothing about whether the address has a name.
+                self.retry_later(address)
+                return
             name = ''
+        self.retries.pop(address, None)
         if name == address or not name.isprintable() or len(name) > 253:
             name = ''
         self.records[address] = name, time() + (NAME_LIFETIME if name else MISS_LIFETIME)
@@ -96,6 +104,12 @@ class ReverseDNS:
             self.records.popitem(last=False)
         if not self.save_source:
             self.save_source = GLib.timeout_add_seconds(1, self.save)
+
+    def retry_later(self, address):
+        failures, _ = self.retries.pop(address, (0, 0))
+        self.retries[address] = failures + 1, time() + RETRY_DELAYS[min(failures, len(RETRY_DELAYS) - 1)]
+        if len(self.retries) > MAX_ENTRIES:
+            del self.retries[next(iter(self.retries))]
 
     def save(self):
         self.save_source = 0

@@ -92,3 +92,44 @@ class CustomDNSTests(TestCase):
             self.assertIn(PATH.encode(), base64.urlsafe_b64decode(stamp.removeprefix('sdns://') + '==='))
             proxy.stop(instance)
             self.assertFalse(upstream.exists())
+
+    def appimage_proxy_command(self, python_works):
+        """Start a proxy as the AppImage does and return its service command and directory."""
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        package = directory / 'mount/usr/lib/gtksnitch/gtksnitch'
+        package.mkdir(parents=True)
+        (package.parent / 'appimage-launch.py').touch()
+        source = package / 'dns_proxy_accounting.py'
+        source.write_text('# accounting')
+        proxy = DNSProxy(directory / 'run', directory / 'lookups.sqlite3')
+        instance = {'unit': 'gtksnitch-dns-' + '2' * 32 + '.service', 'port': 41000}
+
+        def command(*arguments, timeout=8):
+            failed = arguments[0].endswith('python3') and not python_works
+            return CompletedProcess(arguments, int(failed), '', '')
+
+        with (patch.object(proxy, 'unavailable_reason', return_value=''),
+              patch('gtksnitch.dns_proxy.ACCOUNTING_SCRIPT', source),
+              patch('gtksnitch.dns_proxy.which', side_effect=lambda name, **_: f'/usr/bin/{name}'),
+              patch.object(proxy, 'command', side_effect=command) as calls,
+              patch('gtksnitch.dns_proxy.local_dns_probe', return_value=True)):
+            proxy.start(instance, validate_settings({**CONFIG, 'transport': 'doh', 'primary': 'quad9', 'fallback': 'google'}))
+            start = next(call.args for call in calls.call_args_list if call.args[0] == 'systemd-run')
+            service = start[start.index('--') + 1:]
+            self.assertNotIn(str(directory / 'mount'), ' '.join(start))
+            copies = {path: (path.read_text(), S_IMODE(path.stat().st_mode)) for path in proxy.config_dir.iterdir()} \
+                if proxy.config_dir.is_dir() else {}
+            proxy.stop(instance)
+            self.assertFalse(proxy.config_dir.is_dir() and list(proxy.config_dir.iterdir()))
+        return service, copies
+
+    def test_appimage_proxy_can_restart_after_its_mount_is_gone(self):
+        service, copies = self.appimage_proxy_command(python_works=True)
+        self.assertEqual(service[:2], ('/usr/bin/python3', '-I'))
+        self.assertEqual(copies, {Path(service[2]): ('# accounting', 0o600)})
+        self.assertIn('/usr/bin/dnsproxy', service)
+
+    def test_appimage_proxy_runs_without_counts_when_host_python_is_unsuitable(self):
+        service, copies = self.appimage_proxy_command(python_works=False)
+        self.assertEqual(service[0], '/usr/bin/dnsproxy')
+        self.assertEqual(copies, {})

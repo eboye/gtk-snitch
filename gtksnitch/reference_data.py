@@ -229,7 +229,7 @@ def download_filter(root, source):
         os.replace(candidate, root / f'{source.key}.txt')
 
 
-def update_reference_data(stop, firewall=None):
+def update_reference_data(stop, firewall=None, damaged=()):
     root = domain_list_directory()
     try:
         _, rules = firewall.read_state() if firewall is not None else (True, ())
@@ -265,7 +265,8 @@ def update_reference_data(stop, firewall=None):
             continue
         try:
             build = installed_geoip_build(target, asn=asn)
-            if build is None or geoip_month(build) < geoip_month(time()):
-                install_geoip(target, asn=asn, allow_previous=build is None)
+            replace_current = build is None or target in damaged
+            if replace_current or geoip_month(build) < geoip_month(time()):
+                install_geoip(target, asn=asn, allow_previous=replace_current)
         except (ImportError, OSError, ValueError, RuntimeError, EOFError, HTTPException) as error:
             LOGGER.warning('Could not update %s: %s', target.name, error)

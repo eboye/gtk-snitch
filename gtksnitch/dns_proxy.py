@@ -16,6 +16,7 @@ from time import monotonic, sleep
 from uuid import uuid4
 
 PROXY_HOST = '127.0.0.1'
+ACCOUNTING_SCRIPT = Path(__file__).with_name('dns_proxy_accounting.py')
 UNIT_PATTERN = re.compile(r'gtksnitch-dns-[0-9a-f]{32}\.service')
 # DNS stamps carry the numeric address separately from the TLS identity.
 PROXY_UPSTREAMS = {
@@ -107,16 +108,33 @@ class DNSProxy:
             arguments.extend(f'{flag}={stamp}' for stamp in stamps)
         return arguments
 
+    def accounting_path(self, instance):
+        return self.config_dir / f'{unit_name(instance)}-accounting.py'
+
+    def accounting_arguments(self, instance):
+        """Return the command that counts the proxy's replies, or nothing if it cannot outlive the app."""
+        python, script = sys.executable, ACCOUNTING_SCRIPT
+        if script.parent.with_name('appimage-launch.py').exists():
+            # An AppImage's files disappear when the app closes, but systemd must still be able to restart the proxy.
+            python = which('python3', path='/usr/bin:/usr/local/bin:/bin')
+            check = 'import sqlite3, sys; sys.exit(sys.version_info < (3, 9))'
+            if not python or self.command(python, '-I', '-c', check).returncode:
+                return ()
+            script = self.private_file(self.accounting_path(instance), script.read_text(encoding='utf-8'))
+        return python, '-I', str(script), str(self.counts_path), '--metrics-unit', unit_name(instance)
+
     def upstream_path(self, instance, role):
         return self.config_dir / f'{unit_name(instance)}-{role}.txt'
 
     def upstream_file(self, instance, role, stamps):
-        destination = self.upstream_path(instance, role)
+        return self.private_file(self.upstream_path(instance, role), '\n'.join(stamps) + '\n')
+
+    def private_file(self, destination, text):
         self.config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode='w', dir=self.config_dir, delete=False) as file:
+        with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.config_dir, delete=False) as file:
             temporary = Path(file.name)
             try:
-                file.write('\n'.join(stamps) + '\n')
+                file.write(text)
                 file.flush()
                 temporary.replace(destination)
             finally:
@@ -161,8 +179,7 @@ class DNSProxy:
             '--property=Type=exec', '--property=Restart=on-failure', '--property=RestartSec=1s',
             '--property=NoNewPrivileges=yes', '--property=UMask=0077',
             '--property=StandardOutput=null', '--property=StandardError=null',
-            '--', sys.executable, '-I', str(Path(__file__).with_name('dns_proxy_accounting.py')), str(self.counts_path),
-            '--metrics-unit', unit_name(instance), which('dnsproxy'), '--verbose',
+            '--', *self.accounting_arguments(instance), which('dnsproxy'), '--verbose',
             f'--listen={PROXY_HOST}', f'--port={instance["port"]}',
             '--timeout=3s', *self.resolver_arguments(instance, settings),
         )
@@ -205,3 +222,4 @@ class DNSProxy:
                 raise OSError(f'Could not stop the local encrypted DNS proxy. {result.stderr.strip()}')
         for role in ('primary', 'fallback'):
             self.upstream_path(instance, role).unlink(missing_ok=True)
+        self.accounting_path(instance).unlink(missing_ok=True)
